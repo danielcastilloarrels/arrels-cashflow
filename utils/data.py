@@ -103,20 +103,33 @@ CONF_COLS = {
     "fecha_pago": "object", "plazo_dias": "float64", "fecha_vto": "object",
     "importe": "float64", "estado": "object", "pendiente": "float64", "notas": "object",
 }
+BANK_COLS = {
+    "id": "object", "cuenta": "object", "fecha": "object",
+    "concepto": "object", "categoria": "object",
+    "entrada": "float64", "salida": "float64", "saldo": "float64",
+}
+BANK_CUENTAS = ["Sabadell", "Bankinter 1", "Bankinter 2"]
 
 # ── PUBLIC API ────────────────────────────────────────────────────────────────
-def load_ar() -> pd.DataFrame:   return _load("receivables", AR_COLS)
-def load_ap() -> pd.DataFrame:   return _load("payables",    AP_COLS)
-def load_conf() -> pd.DataFrame: return _load("confirming",  CONF_COLS)
+def load_ar() -> pd.DataFrame:    return _load("receivables", AR_COLS)
+def load_ap() -> pd.DataFrame:    return _load("payables",    AP_COLS)
+def load_conf() -> pd.DataFrame:  return _load("confirming",  CONF_COLS)
+def load_bank() -> pd.DataFrame:  return _load("bancos",      BANK_COLS)
 
-def save_ar(df):   _save("receivables", df)
-def save_ap(df):   _save("payables",    df)
-def save_conf(df): _save("confirming",  df)
+def save_ar(df):    _save("receivables", df)
+def save_ap(df):    _save("payables",    df)
+def save_conf(df):  _save("confirming",  df)
+def save_bank(df):  _save("bancos",      df)
 
 def _next_id(df: pd.DataFrame) -> str:
     if df.empty: return "1"
     ids = pd.to_numeric(df["id"], errors="coerce").dropna()
     return str(int(ids.max()) + 1) if not ids.empty else "1"
+
+def add_bank_row(row: dict) -> pd.DataFrame:
+    df = load_bank(); row["id"] = _next_id(df)
+    df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
+    save_bank(df); return df
 
 def add_ar_row(row: dict) -> pd.DataFrame:
     df = load_ar(); row["id"] = _next_id(df)

@@ -33,6 +33,8 @@ st.sidebar.page_link("pages/1_Cobros.py",               label="📥  Cobros (AR)
 st.sidebar.page_link("pages/2_Pagos.py",                label="📤  Pagos (AP)",   )
 st.sidebar.page_link("pages/3_Prevision.py",            label="💹  Previsión 24S",)
 st.sidebar.page_link("pages/4_Financiacion.py",         label="💳  Financiación", )
+st.sidebar.page_link("pages/5_Bancos.py",               label="🏦  Bancos",        )
+st.sidebar.page_link("pages/6_IVA.py",                  label="🧾  IVA",           )
 
 st.sidebar.markdown("---")
 st.sidebar.markdown(
