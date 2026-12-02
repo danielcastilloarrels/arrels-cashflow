@@ -131,7 +131,7 @@ def color_neto(val):
     except: pass
     return ""
 
-styled_q = df_q.style.applymap(color_neto, subset=["IVA neto a pagar (€)"]).format({
+styled_q = df_q.style.map(color_neto, subset=["IVA neto a pagar (€)"]).format({
     "Base ventas (€)":        fmt_eur,
     "IVA repercutido (€)":    fmt_eur,
     "Base compras (€)":       fmt_eur,
