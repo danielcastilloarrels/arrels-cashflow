@@ -1,0 +1,185 @@
+"""
+Página: Financiación — Confirming y líneas de crédito
+"""
+
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+import streamlit as st
+import pandas as pd
+import plotly.graph_objects as go
+from datetime import date, timedelta
+
+st.set_page_config(page_title="Financiación · ARRELS", page_icon="💳", layout="wide")
+
+from utils.styles import inject_css, sidebar_logo, page_header, section_title, alert, fmt_eur
+from utils.data   import (load_conf, save_conf, add_conf_row, CONF_ESTADOS)
+
+inject_css()
+sidebar_logo()
+
+st.sidebar.markdown("### Navegación")
+st.sidebar.page_link("app.py",                  label="📊  Dashboard")
+st.sidebar.page_link("pages/1_Cobros.py",       label="📥  Cobros (AR)")
+st.sidebar.page_link("pages/2_Pagos.py",        label="📤  Pagos (AP)")
+st.sidebar.page_link("pages/3_Prevision.py",    label="💹  Previsión 24S")
+st.sidebar.page_link("pages/4_Financiacion.py", label="💳  Financiación")
+
+page_header("💳", "Financiación — Confirming",
+            subtitle="Gestión de pagos diferidos mediante confirming (plazo 150 días)")
+
+conf_df = load_conf()
+today   = date.today()
+
+def parse_d(v):
+    try: return pd.to_datetime(v).date()
+    except: return None
+
+def week_start(d: date) -> date:
+    return d - timedelta(days=d.weekday())
+
+next_mon = week_start(today) + timedelta(weeks=1)
+next_sun = next_mon + timedelta(days=6)
+
+# ── KPI STRIP ─────────────────────────────────────────────────────────────────
+c1, c2, c3, c4 = st.columns(4)
+total_disp  = conf_df.loc[conf_df["estado"]=="Pendiente","pendiente"].sum() if not conf_df.empty else 0
+vence_30    = conf_df.loc[
+    (conf_df["estado"]=="Pendiente") &
+    conf_df["fecha_vto"].apply(lambda x: (parse_d(x) or today) <= today + timedelta(30)),
+    "pendiente"].sum() if not conf_df.empty else 0
+saldo_prox  = conf_df.loc[
+    (conf_df["estado"]=="Pendiente") &
+    conf_df["fecha_vto"].apply(lambda x: next_mon <= (parse_d(x) or today) <= next_sun),
+    "pendiente"].sum() if not conf_df.empty else 0
+n_ops       = len(conf_df[conf_df["estado"]=="Pendiente"]) if not conf_df.empty else 0
+
+c1.metric("Total en confirming (pendiente)", fmt_eur(total_disp))
+c2.metric("Vence próximos 30 días",          fmt_eur(vence_30))
+c3.metric("Saldo necesario semana próxima",  fmt_eur(saldo_prox))
+c4.metric("Operaciones activas",             str(n_ops))
+
+if saldo_prox > 0:
+    alert(f"Debes tener {fmt_eur(saldo_prox)} disponibles en cuenta el próximo lunes "
+          f"({next_mon.strftime('%d/%m')}) para los cargos de confirming.", "amber")
+elif total_disp == 0:
+    alert("No hay operaciones de confirming activas.", "green")
+
+st.markdown("---")
+
+# ── NUEVA OPERACIÓN CONFIRMING ────────────────────────────────────────────────
+section_title("➕  Registrar operación de confirming")
+
+with st.form("nueva_conf", clear_on_submit=True):
+    r1c1, r1c2, r1c3 = st.columns([3, 2, 2])
+    proveedor  = r1c1.text_input("Proveedor *", placeholder="Nombre del proveedor")
+    nro_fac    = r1c2.text_input("Nº Factura",  placeholder="FAC-2024-001")
+    fecha_pago = r1c3.date_input("Fecha de pago *", value=today,
+                                  help="Fecha en que se aprueba el confirming / fecha de la factura original")
+
+    r2c1, r2c2, r2c3 = st.columns([2, 2, 3])
+    plazo      = r2c1.number_input("Plazo (días)", value=150, min_value=1, step=1,
+                                    help="Días hasta que el banco nos carga el importe. Por defecto: 150.")
+    importe    = r2c2.number_input("Importe (€) *", min_value=0.0, step=100.0)
+    notas      = r2c3.text_input("Notas", placeholder="Descripción, departamento…")
+
+    submitted = st.form_submit_button("✅  Guardar operación", use_container_width=True)
+
+    if submitted:
+        if not proveedor.strip():
+            st.error("El nombre del proveedor es obligatorio.")
+        elif importe <= 0:
+            st.error("El importe debe ser mayor que 0.")
+        else:
+            fecha_vto = fecha_pago + timedelta(days=int(plazo))
+            add_conf_row({
+                "proveedor":   proveedor.strip(),
+                "nro_factura": nro_fac.strip(),
+                "fecha_pago":  str(fecha_pago),
+                "plazo_dias":  plazo,
+                "fecha_vto":   str(fecha_vto),
+                "importe":     importe,
+                "estado":      "Pendiente",
+                "pendiente":   importe,
+                "notas":       notas.strip(),
+            })
+            st.success(f"Confirming de {proveedor} por {fmt_eur(importe)} registrado. "
+                       f"Vencimiento: {fecha_vto.strftime('%d/%m/%Y')}")
+            st.rerun()
+
+# ── TABLA CONFIRMING ──────────────────────────────────────────────────────────
+conf_df = load_conf()
+section_title("📋  Operaciones de confirming")
+
+filtro = st.multiselect("Estado", CONF_ESTADOS, default=["Pendiente"])
+
+if conf_df.empty:
+    st.info("Sin operaciones de confirming registradas.")
+else:
+    df_view = conf_df[conf_df["estado"].isin(filtro)] if filtro else conf_df.copy()
+    df_view = df_view.copy()
+    df_view["dias_rest"] = df_view["fecha_vto"].apply(
+        lambda x: (parse_d(x) - today).days if parse_d(x) else None
+    )
+
+    df_show = df_view[["proveedor","nro_factura","fecha_pago","plazo_dias",
+                         "fecha_vto","importe","pendiente","estado","dias_rest","notas"]].copy()
+    df_show.columns = ["Proveedor","Nº Factura","Fecha de pago","Plazo (días)",
+                        "Vencimiento","Importe €","Pendiente €","Estado","Días restantes","Notas"]
+
+    def row_color(row):
+        if row["Estado"] == "Pagado": return ["background-color:#F0FFF4"]*len(row)
+        dr = row["Días restantes"]
+        if isinstance(dr, (int,float)):
+            if dr < 0:  return ["background-color:#FFF0F0"]*len(row)
+            if dr <= 7: return ["background-color:#FFFDE7"]*len(row)
+        return [""]*len(row)
+
+    styled = df_show.style.apply(row_color, axis=1).format({
+        "Importe €":   lambda x: fmt_eur(x) if isinstance(x,(int,float)) else x,
+        "Pendiente €": lambda x: fmt_eur(x) if isinstance(x,(int,float)) else x,
+    })
+    st.dataframe(styled, use_container_width=True, height=360)
+    st.caption(f"{len(df_view)} operación(es) · Pendiente total: **{fmt_eur(df_view['pendiente'].sum())}**")
+
+    # ── Vencimientos por semana ────────────────────────────────────────────────
+    if not df_view.empty:
+        section_title("Vencimientos por semana")
+        df_venc = df_view[df_view["estado"]=="Pendiente"].copy()
+        if df_venc.empty:
+            st.success("No hay confirming pendiente.")
+        else:
+            df_venc["week_lbl"] = df_venc["fecha_vto"].apply(
+                lambda x: f"S{parse_d(x).isocalendar()[1]:02d}" if parse_d(x) else "?"
+            )
+            by_wk = df_venc.groupby("week_lbl")["pendiente"].sum().reset_index().sort_values("week_lbl")
+            colors = ["#C00000" if w <= f"S{today.isocalendar()[1]:02d}" else "#B35900"
+                      for w in by_wk["week_lbl"]]
+            fig = go.Figure(go.Bar(
+                x=by_wk["week_lbl"], y=by_wk["pendiente"],
+                marker_color=colors,
+                text=by_wk["pendiente"].apply(fmt_eur),
+                textposition="outside",
+            ))
+            fig.update_layout(
+                plot_bgcolor="white", paper_bgcolor="white",
+                margin=dict(l=0,r=0,t=20,b=0), height=240,
+                yaxis=dict(tickformat=",.0f", ticksuffix=" €", gridcolor="#F0F0F0"),
+                showlegend=False,
+            )
+            st.plotly_chart(fig, use_container_width=True)
+
+    # ── Mark as paid ──────────────────────────────────────────────────────────
+    with st.expander("✏️  Marcar como pagado / eliminar"):
+        ids    = conf_df["id"].tolist()
+        sel_id = st.selectbox("ID de operación", ids, key="conf_edit_id")
+        row    = conf_df[conf_df["id"]==sel_id].iloc[0]
+        bc1, bc2 = st.columns(2)
+        if bc1.button("✅ Marcar como Pagado", key="conf_paid"):
+            conf_df.loc[conf_df["id"]==sel_id, "estado"]    = "Pagado"
+            conf_df.loc[conf_df["id"]==sel_id, "pendiente"] = 0.0
+            save_conf(conf_df); st.success("Marcado como pagado."); st.rerun()
+        if bc2.button("🗑️ Eliminar", key="conf_del"):
+            conf_df = conf_df[conf_df["id"]!=sel_id]
+            save_conf(conf_df); st.success("Eliminado."); st.rerun()
