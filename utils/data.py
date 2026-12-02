@@ -5,6 +5,7 @@ Lee credenciales desde Streamlit Secrets (cloud) o credentials.json (local).
 from __future__ import annotations
 
 import json
+import time
 import streamlit as st
 import pandas as pd
 import gspread
@@ -58,10 +59,23 @@ def _get_worksheet(name: str) -> gspread.Worksheet:
         ws = spreadsheet.add_worksheet(title=name, rows=1000, cols=30)
         return ws
 
-# ── READ / WRITE ──────────────────────────────────────────────────────────────
+# ── READ / WRITE (con reintentos automáticos ante error 429) ──────────────────
+def _retry(fn, retries: int = 4, base_wait: float = 5.0):
+    """Ejecuta fn() con backoff exponencial si Google devuelve 429."""
+    for attempt in range(retries):
+        try:
+            return fn()
+        except gspread.exceptions.APIError as e:
+            if attempt < retries - 1 and "429" in str(e):
+                time.sleep(base_wait * (2 ** attempt))
+            else:
+                raise
+
 def _load(sheet_name: str, cols: dict) -> pd.DataFrame:
     ws   = _get_worksheet(sheet_name)
-    data = ws.get_all_records(expected_headers=list(cols.keys()), default_blank="")
+    data = _retry(lambda: ws.get_all_records(
+        expected_headers=list(cols.keys()), default_blank=""
+    ))
     if not data:
         return pd.DataFrame({c: pd.Series(dtype=("float64" if t == "float64" else "object"))
                              for c, t in cols.items()})
@@ -75,12 +89,9 @@ def _load(sheet_name: str, cols: dict) -> pd.DataFrame:
     return df[list(cols.keys())]
 
 def _save(sheet_name: str, df: pd.DataFrame):
-    ws = _get_worksheet(sheet_name)
-    ws.clear()
-    if df.empty:
-        ws.update([df.columns.tolist()])
-    else:
-        ws.update([df.columns.tolist()] + df.fillna("").astype(str).values.tolist())
+    ws   = _get_worksheet(sheet_name)
+    rows = [df.columns.tolist()] + (df.fillna("").astype(str).values.tolist() if not df.empty else [])
+    _retry(lambda: (ws.clear(), ws.update(rows)))
 
 # ── SCHEMAS ───────────────────────────────────────────────────────────────────
 AR_COLS = {
