@@ -8,13 +8,14 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import streamlit as st
 import pandas as pd
+import io
 from datetime import date
 
 st.set_page_config(page_title="Pagos · ARRELS", page_icon="📤", layout="wide")
 
 from utils.styles import inject_css, sidebar_logo, page_header, section_title, alert, fmt_eur
 from utils.data   import (load_ap, save_ap, add_ap_row, calc_fecha_vto,
-                           AP_CATEGORIAS, AP_DIAS_VTO, AP_IVA, AP_ESTADOS, AP_AUTORIZACION)
+                           _next_id, AP_CATEGORIAS, AP_DIAS_VTO, AP_IVA, AP_ESTADOS, AP_AUTORIZACION)
 
 inject_css()
 sidebar_logo()
@@ -196,3 +197,112 @@ else:
         if cb2.button("🗑️ Eliminar", key="ap_del"):
             ap_df = ap_df[ap_df["id"] != sel_id]
             save_ap(ap_df); st.success("Eliminado."); st.rerun()
+
+# ── IMPORTAR DESDE EXCEL ──────────────────────────────────────────────────────
+st.markdown("---")
+with st.expander("📂  Importar múltiples facturas desde Excel"):
+    st.markdown("**Paso 1** — Descarga la plantilla, rellénala y guárdala.")
+
+    template = pd.DataFrame(columns=[
+        "Proveedor", "Nº Factura", "Categoría", "Fecha Factura (DD/MM/AAAA)",
+        "Días Vencimiento", "Base Imponible (€)", "% IVA", "Ya Pagado (€)", "Autorización (Sí/No)", "Notas"
+    ])
+    template.loc[0] = [
+        "Proveedor Ejemplo", "FAC-2026-001", "Producción Textil", "01/12/2026",
+        "60", "3000", "21%", "0", "Sí", "Pago 60 días"
+    ]
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        template.to_excel(writer, index=False, sheet_name="Pagos")
+    st.download_button(
+        label="⬇️  Descargar plantilla de pagos",
+        data=buf.getvalue(),
+        file_name="plantilla_pagos.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+    st.markdown("**Paso 2** — Sube el archivo relleno.")
+    uploaded = st.file_uploader("Selecciona el Excel", type=["xlsx","xls"], key="ap_upload")
+
+    if uploaded:
+        try:
+            df_import = pd.read_excel(uploaded)
+            df_import.columns = df_import.columns.str.strip()
+
+            col_map = {
+                "Proveedor":                   "proveedor",
+                "Nº Factura":                  "nro_factura",
+                "Categoría":                   "categoria",
+                "Fecha Factura (DD/MM/AAAA)":  "fecha_factura",
+                "Días Vencimiento":             "dias_vto",
+                "Base Imponible (€)":           "base_imponible",
+                "% IVA":                        "pct_iva",
+                "Ya Pagado (€)":                "pagado",
+                "Autorización (Sí/No)":         "autorizacion",
+                "Notas":                        "notas",
+            }
+            df_import = df_import.rename(columns=col_map)
+            required = ["proveedor","base_imponible"]
+            missing  = [c for c in required if c not in df_import.columns]
+            if missing:
+                st.error(f"Faltan columnas: {missing}. Usa la plantilla.")
+            else:
+                st.markdown(f"**{len(df_import)} facturas encontradas — previsualización:**")
+                st.dataframe(df_import[["proveedor","nro_factura","categoria","fecha_factura","base_imponible","pct_iva"]],
+                             use_container_width=True)
+
+                if st.button("✅  Confirmar importación", key="ap_import_confirm"):
+                    ap_df  = load_ap()
+                    errors = 0
+                    for _, row in df_import.iterrows():
+                        try:
+                            pct_str  = str(row.get("pct_iva","21%")).replace("%","").strip()
+                            pct_num  = float(pct_str) / 100
+                            base     = float(row.get("base_imponible", 0))
+                            pagado   = float(row.get("pagado", 0) or 0)
+                            iva_v    = round(base * pct_num, 2)
+                            total_v  = round(base + iva_v, 2)
+                            pend_v   = round(total_v - pagado, 2)
+                            estado_v = "Pagado" if pend_v <= 0 else "Pendiente"
+                            fecha_str = str(row.get("fecha_factura",""))
+                            try:
+                                fecha_obj = pd.to_datetime(fecha_str, dayfirst=True).date()
+                            except Exception:
+                                fecha_obj = date.today()
+                            dias_vto_v = str(row.get("dias_vto","30")).strip()
+                            fvto = calc_fecha_vto(fecha_obj, dias_vto_v)
+                            autorizac = str(row.get("autorizacion","No")).strip()
+                            if autorizac.lower() not in ["sí","si","yes","s"]:
+                                autorizac = "No"
+                            else:
+                                autorizac = "Sí"
+                            new_row = {
+                                "id":             _next_id(ap_df),
+                                "proveedor":      str(row.get("proveedor","")).strip(),
+                                "nro_factura":    str(row.get("nro_factura","")).strip(),
+                                "categoria":      str(row.get("categoria","Otros")).strip(),
+                                "fecha_factura":  str(fecha_obj),
+                                "dias_vto":       dias_vto_v,
+                                "fecha_vto":      str(fvto) if fvto else "",
+                                "fecha_pago_real":"",
+                                "base_imponible": base,
+                                "pct_iva":        f"{int(float(pct_str))}%",
+                                "iva":            iva_v,
+                                "total":          total_v,
+                                "pagado":         pagado,
+                                "pendiente":      pend_v,
+                                "autorizacion":   autorizac,
+                                "estado":         estado_v,
+                                "notas":          str(row.get("notas","")).strip(),
+                            }
+                            ap_df = pd.concat([ap_df, pd.DataFrame([new_row])], ignore_index=True)
+                        except Exception:
+                            errors += 1
+                    save_ap(ap_df)
+                    if errors:
+                        st.warning(f"Importadas con errores: {errors} filas omitidas.")
+                    else:
+                        st.success(f"✅ {len(df_import)} facturas importadas correctamente.")
+                    st.rerun()
+        except Exception as e:
+            st.error(f"Error leyendo el archivo: {e}")

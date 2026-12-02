@@ -8,13 +8,14 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import streamlit as st
 import pandas as pd
+import io
 from datetime import date
 
 st.set_page_config(page_title="Cobros · ARRELS", page_icon="📥", layout="wide")
 
 from utils.styles import inject_css, sidebar_logo, page_header, section_title, alert, fmt_eur
 from utils.data   import (load_ar, save_ar, add_ar_row, calc_fecha_vto,
-                           AR_CATEGORIAS, AR_DIAS_VTO, AR_IVA, AR_ESTADOS)
+                           _next_id, AR_CATEGORIAS, AR_DIAS_VTO, AR_IVA, AR_ESTADOS)
 
 inject_css()
 sidebar_logo()
@@ -181,3 +182,106 @@ else:
             ar_df = ar_df[ar_df["id"] != sel_id]
             save_ar(ar_df)
             st.success("Factura eliminada."); st.rerun()
+
+# ── IMPORTAR DESDE EXCEL ──────────────────────────────────────────────────────
+st.markdown("---")
+with st.expander("📂  Importar múltiples facturas desde Excel"):
+    st.markdown("**Paso 1** — Descarga la plantilla, rellénala y guárdala.")
+
+    # Generar plantilla descargable
+    template = pd.DataFrame(columns=[
+        "Cliente", "Categoría", "Fecha Factura (DD/MM/AAAA)",
+        "Días Vencimiento", "Base Imponible (€)", "% IVA", "Ya Cobrado (€)", "Notas"
+    ])
+    # Añadir fila de ejemplo
+    template.loc[0] = [
+        "Tienda Ejemplo", "Wholesale cash-in", "01/12/2026",
+        "30", "5000", "21%", "0", "Pago confirmado"
+    ]
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        template.to_excel(writer, index=False, sheet_name="Cobros")
+    st.download_button(
+        label="⬇️  Descargar plantilla de cobros",
+        data=buf.getvalue(),
+        file_name="plantilla_cobros.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+    st.markdown("**Paso 2** — Sube el archivo relleno.")
+    uploaded = st.file_uploader("Selecciona el Excel", type=["xlsx","xls"], key="ar_upload")
+
+    if uploaded:
+        try:
+            df_import = pd.read_excel(uploaded)
+            df_import.columns = df_import.columns.str.strip()
+
+            # Mapeo de columnas
+            col_map = {
+                "Cliente":                    "cliente",
+                "Categoría":                  "categoria",
+                "Fecha Factura (DD/MM/AAAA)": "fecha_factura",
+                "Días Vencimiento":            "dias_vto",
+                "Base Imponible (€)":          "base_imponible",
+                "% IVA":                       "pct_iva",
+                "Ya Cobrado (€)":              "cobrado",
+                "Notas":                       "notas",
+            }
+            df_import = df_import.rename(columns=col_map)
+            required = ["cliente","base_imponible"]
+            missing  = [c for c in required if c not in df_import.columns]
+            if missing:
+                st.error(f"Faltan columnas: {missing}. Usa la plantilla.")
+            else:
+                # Preview
+                st.markdown(f"**{len(df_import)} facturas encontradas — previsualización:**")
+                st.dataframe(df_import[["cliente","categoria","fecha_factura","base_imponible","pct_iva"]],
+                             use_container_width=True)
+
+                if st.button("✅  Confirmar importación", key="ar_import_confirm"):
+                    ar_df  = load_ar()
+                    errors = 0
+                    for _, row in df_import.iterrows():
+                        try:
+                            pct_str  = str(row.get("pct_iva","21%")).replace("%","").strip()
+                            pct_num  = float(pct_str) / 100
+                            base     = float(row.get("base_imponible", 0))
+                            cobrado  = float(row.get("cobrado", 0) or 0)
+                            iva_v    = round(base * pct_num, 2)
+                            total_v  = round(base + iva_v, 2)
+                            pend_v   = round(total_v - cobrado, 2)
+                            estado_v = "Cobrado" if pend_v <= 0 else ("Parcialmente cobrado" if cobrado > 0 else "Pendiente")
+                            fecha_str = str(row.get("fecha_factura",""))
+                            try:
+                                fecha_obj = pd.to_datetime(fecha_str, dayfirst=True).date()
+                            except Exception:
+                                fecha_obj = date.today()
+                            dias_vto_v = str(row.get("dias_vto","30")).strip()
+                            fvto = calc_fecha_vto(fecha_obj, dias_vto_v)
+                            new_row = {
+                                "id":             _next_id(ar_df),
+                                "cliente":        str(row.get("cliente","")).strip(),
+                                "categoria":      str(row.get("categoria","Otros")).strip(),
+                                "fecha_factura":  str(fecha_obj),
+                                "dias_vto":       dias_vto_v,
+                                "fecha_vto":      str(fvto) if fvto else "",
+                                "base_imponible": base,
+                                "pct_iva":        f"{int(float(pct_str))}%",
+                                "iva":            iva_v,
+                                "total":          total_v,
+                                "cobrado":        cobrado,
+                                "pendiente":      pend_v,
+                                "estado":         estado_v,
+                                "notas":          str(row.get("notas","")).strip(),
+                            }
+                            ar_df = pd.concat([ar_df, pd.DataFrame([new_row])], ignore_index=True)
+                        except Exception:
+                            errors += 1
+                    save_ar(ar_df)
+                    if errors:
+                        st.warning(f"Importadas con errores: {errors} filas omitidas.")
+                    else:
+                        st.success(f"✅ {len(df_import)} facturas importadas correctamente.")
+                    st.rerun()
+        except Exception as e:
+            st.error(f"Error leyendo el archivo: {e}")
