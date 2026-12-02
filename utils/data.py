@@ -111,15 +111,27 @@ BANK_COLS = {
 BANK_CUENTAS = ["Sabadell", "Bankinter 1", "Bankinter 2"]
 
 # ── PUBLIC API ────────────────────────────────────────────────────────────────
+# Cache de lectura: 90 segundos. Se invalida al guardar.
+@st.cache_data(ttl=90)
 def load_ar() -> pd.DataFrame:    return _load("receivables", AR_COLS)
+@st.cache_data(ttl=90)
 def load_ap() -> pd.DataFrame:    return _load("payables",    AP_COLS)
+@st.cache_data(ttl=90)
 def load_conf() -> pd.DataFrame:  return _load("confirming",  CONF_COLS)
+@st.cache_data(ttl=90)
 def load_bank() -> pd.DataFrame:  return _load("bancos",      BANK_COLS)
 
-def save_ar(df):    _save("receivables", df)
-def save_ap(df):    _save("payables",    df)
-def save_conf(df):  _save("confirming",  df)
-def save_bank(df):  _save("bancos",      df)
+def _invalidate():
+    """Limpia la caché de lectura tras cualquier escritura."""
+    load_ar.clear()
+    load_ap.clear()
+    load_conf.clear()
+    load_bank.clear()
+
+def save_ar(df):    _save("receivables", df); _invalidate()
+def save_ap(df):    _save("payables",    df); _invalidate()
+def save_conf(df):  _save("confirming",  df); _invalidate()
+def save_bank(df):  _save("bancos",      df); _invalidate()
 
 def _next_id(df: pd.DataFrame) -> str:
     if df.empty: return "1"
