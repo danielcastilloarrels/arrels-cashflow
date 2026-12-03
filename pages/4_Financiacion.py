@@ -9,12 +9,13 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
+import io
 from datetime import date, timedelta
 
 st.set_page_config(page_title="Financiación · ARRELS", page_icon="💳", layout="wide")
 
 from utils.styles import inject_css, sidebar_logo, page_header, section_title, alert, fmt_eur
-from utils.data   import (load_conf, save_conf, add_conf_row, CONF_ESTADOS)
+from utils.data   import (load_conf, save_conf, add_conf_row, _next_id, CONF_ESTADOS)
 
 inject_css()
 sidebar_logo()
@@ -185,3 +186,95 @@ else:
         if bc2.button("🗑️ Eliminar", key="conf_del"):
             conf_df = conf_df[conf_df["id"]!=sel_id]
             save_conf(conf_df); st.success("Eliminado."); st.rerun()
+
+# ── IMPORTAR DESDE EXCEL ──────────────────────────────────────────────────────
+st.markdown("---")
+with st.expander("📂  Importar múltiples operaciones de confirming desde Excel"):
+    st.markdown("**Paso 1** — Descarga la plantilla, rellénala y guárdala.")
+
+    template = pd.DataFrame(columns=[
+        "Proveedor", "Nº Factura", "Fecha pago (DD/MM/AAAA)",
+        "Plazo (días)", "Importe (€)", "Notas"
+    ])
+    template.loc[0] = ["Proveedor Ejemplo", "FAC-2026-001", "19/11/2026", "150", "3500", ""]
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        template.to_excel(writer, index=False, sheet_name="Confirming")
+    st.download_button(
+        label="⬇️  Descargar plantilla de confirming",
+        data=buf.getvalue(),
+        file_name="plantilla_confirming.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+    st.markdown("**Paso 2** — Sube el archivo relleno.")
+    uploaded = st.file_uploader("Selecciona el Excel", type=["xlsx","xls"], key="conf_upload")
+
+    if uploaded:
+        try:
+            df_import = pd.read_excel(uploaded)
+            df_import.columns = df_import.columns.str.strip()
+
+            col_map = {
+                "Proveedor":                  "proveedor",
+                "Nº Factura":                 "nro_factura",
+                "Fecha pago (DD/MM/AAAA)":    "fecha_pago",
+                "Plazo (días)":               "plazo_dias",
+                "Importe (€)":                "importe",
+                "Notas":                      "notas",
+            }
+            df_import = df_import.rename(columns=col_map)
+            required = ["proveedor","importe"]
+            missing  = [c for c in required if c not in df_import.columns]
+
+            if missing:
+                st.error(f"Faltan columnas: {missing}. Usa la plantilla.")
+            else:
+                st.markdown(f"**{len(df_import)} operaciones encontradas — previsualización:**")
+                st.dataframe(df_import[["proveedor","nro_factura","fecha_pago","plazo_dias","importe"]],
+                             use_container_width=True)
+
+                if st.button("✅  Confirmar importación", key="conf_import_confirm"):
+                    conf_df = load_conf()
+                    imported, skipped_rows = [], []
+                    for idx, row in df_import.iterrows():
+                        try:
+                            importe_v = float(row.get("importe", 0))
+                            plazo_v   = int(float(str(row.get("plazo_dias", 150)).strip() or 150))
+                            fecha_str = str(row.get("fecha_pago",""))
+                            try:
+                                fecha_obj = pd.to_datetime(fecha_str, dayfirst=True).date()
+                            except Exception:
+                                fecha_obj = date.today()
+                            fecha_vto_v = fecha_obj + timedelta(days=plazo_v)
+                            new_row = {
+                                "id":          _next_id(conf_df),
+                                "proveedor":   str(row.get("proveedor","")).strip(),
+                                "nro_factura": str(row.get("nro_factura","") or "").strip(),
+                                "fecha_pago":  str(fecha_obj),
+                                "plazo_dias":  plazo_v,
+                                "fecha_vto":   str(fecha_vto_v),
+                                "importe":     importe_v,
+                                "estado":      "Pendiente",
+                                "pendiente":   importe_v,
+                                "notas":       str(row.get("notas","") or "").strip(),
+                            }
+                            conf_df = pd.concat([conf_df, pd.DataFrame([new_row])], ignore_index=True)
+                            imported.append(idx)
+                        except Exception as ex:
+                            skipped_rows.append((idx, str(ex)))
+                    if imported:
+                        save_conf(conf_df)
+                        st.session_state["conf_import_msg"] = ("ok", len(imported))
+                    else:
+                        st.session_state["conf_import_msg"] = ("err", skipped_rows)
+                    st.rerun()
+
+                if "conf_import_msg" in st.session_state:
+                    kind, payload = st.session_state.pop("conf_import_msg")
+                    if kind == "ok":
+                        st.success(f"✅ {payload} operación(es) importada(s) correctamente.")
+                    else:
+                        st.error(f"No se pudo importar ninguna fila. Detalles: {payload}")
+        except Exception as e:
+            st.error(f"Error leyendo el archivo: {e}")
