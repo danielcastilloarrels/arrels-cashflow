@@ -255,13 +255,17 @@ with st.expander("📂  Importar múltiples facturas desde Excel"):
 
                 if st.button("✅  Confirmar importación", key="ap_import_confirm"):
                     ap_df  = load_ap()
-                    errors = 0
-                    for _, row in df_import.iterrows():
+                    imported, skipped_rows = [], []
+                    for idx, row in df_import.iterrows():
                         try:
                             pct_str  = str(row.get("pct_iva","21%")).replace("%","").strip()
                             pct_num  = float(pct_str) / 100
                             base     = float(row.get("base_imponible", 0))
-                            pagado   = float(row.get("pagado", 0) or 0)
+                            pagado_raw = row.get("pagado", 0)
+                            try:
+                                pagado = float(pagado_raw)
+                            except (ValueError, TypeError):
+                                pagado = 0.0
                             iva_v    = round(base * pct_num, 2)
                             total_v  = round(base + iva_v, 2)
                             pend_v   = round(total_v - pagado, 2)
@@ -274,10 +278,7 @@ with st.expander("📂  Importar múltiples facturas desde Excel"):
                             dias_vto_v = str(row.get("dias_vto","30")).strip()
                             fvto = calc_fecha_vto(fecha_obj, dias_vto_v)
                             autorizac = str(row.get("autorizacion","No")).strip()
-                            if autorizac.lower() not in ["sí","si","yes","s"]:
-                                autorizac = "No"
-                            else:
-                                autorizac = "Sí"
+                            autorizac = "Sí" if autorizac.lower() in ["sí","si","yes","s"] else "No"
                             new_row = {
                                 "id":             _next_id(ap_df),
                                 "proveedor":      str(row.get("proveedor","")).strip(),
@@ -295,16 +296,24 @@ with st.expander("📂  Importar múltiples facturas desde Excel"):
                                 "pendiente":      pend_v,
                                 "autorizacion":   autorizac,
                                 "estado":         estado_v,
-                                "notas":          str(row.get("notas","")).strip(),
+                                "notas":          str(row.get("notas","") or "").strip(),
                             }
                             ap_df = pd.concat([ap_df, pd.DataFrame([new_row])], ignore_index=True)
-                        except Exception:
-                            errors += 1
-                    save_ap(ap_df)
-                    if errors:
-                        st.warning(f"Importadas con errores: {errors} filas omitidas.")
+                            imported.append(idx)
+                        except Exception as ex:
+                            skipped_rows.append((idx, str(ex)))
+                    if imported:
+                        save_ap(ap_df)
+                        st.session_state["ap_import_msg"] = ("ok", len(imported))
                     else:
-                        st.success(f"✅ {len(df_import)} facturas importadas correctamente.")
+                        st.session_state["ap_import_msg"] = ("err", skipped_rows)
                     st.rerun()
+
+                if "ap_import_msg" in st.session_state:
+                    kind, payload = st.session_state.pop("ap_import_msg")
+                    if kind == "ok":
+                        st.success(f"✅ {payload} factura(s) importada(s) correctamente.")
+                    else:
+                        st.error(f"No se pudo importar ninguna fila. Detalles: {payload}")
         except Exception as e:
             st.error(f"Error leyendo el archivo: {e}")

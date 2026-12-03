@@ -242,13 +242,18 @@ with st.expander("📂  Importar múltiples facturas desde Excel"):
 
                 if st.button("✅  Confirmar importación", key="ar_import_confirm"):
                     ar_df  = load_ar()
-                    errors = 0
-                    for _, row in df_import.iterrows():
+                    imported, skipped_rows = [], []
+                    for idx, row in df_import.iterrows():
                         try:
                             pct_str  = str(row.get("pct_iva","21%")).replace("%","").strip()
                             pct_num  = float(pct_str) / 100
                             base     = float(row.get("base_imponible", 0))
-                            cobrado  = float(row.get("cobrado", 0) or 0)
+                            # "Ya Cobrado" puede ser texto ("Pendiente") → tratar como 0
+                            cobrado_raw = row.get("cobrado", 0)
+                            try:
+                                cobrado = float(cobrado_raw)
+                            except (ValueError, TypeError):
+                                cobrado = 0.0
                             iva_v    = round(base * pct_num, 2)
                             total_v  = round(base + iva_v, 2)
                             pend_v   = round(total_v - cobrado, 2)
@@ -274,16 +279,25 @@ with st.expander("📂  Importar múltiples facturas desde Excel"):
                                 "cobrado":        cobrado,
                                 "pendiente":      pend_v,
                                 "estado":         estado_v,
-                                "notas":          str(row.get("notas","")).strip(),
+                                "notas":          str(row.get("notas","") or "").strip(),
                             }
                             ar_df = pd.concat([ar_df, pd.DataFrame([new_row])], ignore_index=True)
-                        except Exception:
-                            errors += 1
-                    save_ar(ar_df)
-                    if errors:
-                        st.warning(f"Importadas con errores: {errors} filas omitidas.")
+                            imported.append(idx)
+                        except Exception as ex:
+                            skipped_rows.append((idx, str(ex)))
+                    if imported:
+                        save_ar(ar_df)
+                        st.session_state["ar_import_msg"] = ("ok", len(imported))
                     else:
-                        st.success(f"✅ {len(df_import)} facturas importadas correctamente.")
+                        st.session_state["ar_import_msg"] = ("err", skipped_rows)
                     st.rerun()
+
+                # Mostrar resultado persistente tras el rerun
+                if "ar_import_msg" in st.session_state:
+                    kind, payload = st.session_state.pop("ar_import_msg")
+                    if kind == "ok":
+                        st.success(f"✅ {payload} factura(s) importada(s) correctamente.")
+                    else:
+                        st.error(f"No se pudo importar ninguna fila. Detalles: {payload}")
         except Exception as e:
             st.error(f"Error leyendo el archivo: {e}")
