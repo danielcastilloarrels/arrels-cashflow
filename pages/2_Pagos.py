@@ -209,18 +209,37 @@ else:
             ap_df = ap_df[ap_df["id"] != sel_id]
             save_ap(ap_df); st.success("Eliminado."); st.rerun()
 
+# ── BORRAR TODOS LOS DATOS ────────────────────────────────────────────────────
+st.markdown("---")
+with st.expander("🗑️  Borrar TODOS los datos de Pagos"):
+    st.warning("⚠️ Esta acción elimina **todas** las facturas de proveedores. No se puede deshacer.")
+    if st.button("Confirmar borrado completo", key="ap_clear_all"):
+        save_ap(pd.DataFrame(columns=load_ap().columns))
+        st.success("Datos de Pagos eliminados correctamente.")
+        st.rerun()
+
 # ── IMPORTAR DESDE EXCEL ──────────────────────────────────────────────────────
 st.markdown("---")
 with st.expander("📂  Importar múltiples facturas desde Excel"):
     st.markdown("**Paso 1** — Descarga la plantilla, rellénala y guárdala.")
+    st.info("💡 **Columnas clave:**\n"
+            "- **% IVA**: escribe `21%` o el decimal `0.21` — ambos funcionan\n"
+            "- **Fecha Vencimiento (opcional)**: si conoces la fecha exacta de vencimiento, ponla aquí; si no, deja vacío\n"
+            "- **Ya Pagado (€)**: importe ya abonado (0 si está pendiente)\n"
+            "- **Estado**: `Pendiente` o `Pagado`")
 
     template = pd.DataFrame(columns=[
         "Proveedor", "Nº Factura", "Categoría", "Fecha Factura (DD/MM/AAAA)",
-        "Días Vencimiento", "Base Imponible (€)", "% IVA", "Ya Pagado (€)", "Autorización (Sí/No)", "Notas"
+        "Fecha Vencimiento (DD/MM/AAAA)", "Base Imponible (€)", "% IVA",
+        "Ya Pagado (€)", "Estado (Pendiente/Pagado)", "Autorización (Sí/No)", "Notas"
     ])
     template.loc[0] = [
         "Proveedor Ejemplo", "FAC-2026-001", "Producción Textil", "01/12/2026",
-        "60", "3000", "21%", "0", "Sí", "Pago 60 días"
+        "31/01/2027", "3000", "21%", "0", "Pendiente", "Sí", "Pago 60 días"
+    ]
+    template.loc[1] = [
+        "Proveedor Pagado", "FAC-2026-002", "Logística", "15/11/2026",
+        "15/12/2026", "1500", "21%", "1815", "Pagado", "Sí", ""
     ]
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
@@ -241,16 +260,18 @@ with st.expander("📂  Importar múltiples facturas desde Excel"):
             df_import.columns = df_import.columns.str.strip()
 
             col_map = {
-                "Proveedor":                   "proveedor",
-                "Nº Factura":                  "nro_factura",
-                "Categoría":                   "categoria",
-                "Fecha Factura (DD/MM/AAAA)":  "fecha_factura",
-                "Días Vencimiento":             "dias_vto",
-                "Base Imponible (€)":           "base_imponible",
-                "% IVA":                        "pct_iva",
-                "Ya Pagado (€)":                "pagado",
-                "Autorización (Sí/No)":         "autorizacion",
-                "Notas":                        "notas",
+                "Proveedor":                        "proveedor",
+                "Nº Factura":                       "nro_factura",
+                "Categoría":                        "categoria",
+                "Fecha Factura (DD/MM/AAAA)":       "fecha_factura",
+                "Días Vencimiento":                 "dias_vto_col",   # legacy column
+                "Fecha Vencimiento (DD/MM/AAAA)":   "fecha_vto_col",  # new direct-date column
+                "Base Imponible (€)":               "base_imponible",
+                "% IVA":                            "pct_iva",
+                "Ya Pagado (€)":                    "pagado",
+                "Estado (Pendiente/Pagado)":        "estado_col",
+                "Autorización (Sí/No)":             "autorizacion",
+                "Notas":                            "notas",
             }
             df_import = df_import.rename(columns=col_map)
             required = ["proveedor","base_imponible"]
@@ -259,46 +280,102 @@ with st.expander("📂  Importar múltiples facturas desde Excel"):
                 st.error(f"Faltan columnas: {missing}. Usa la plantilla.")
             else:
                 st.markdown(f"**{len(df_import)} facturas encontradas — previsualización:**")
-                st.dataframe(df_import[["proveedor","nro_factura","categoria","fecha_factura","base_imponible","pct_iva"]],
-                             use_container_width=True)
+                show_cols = [c for c in ["proveedor","nro_factura","categoria","fecha_factura","base_imponible","pct_iva","estado_col"] if c in df_import.columns]
+                st.dataframe(df_import[show_cols], use_container_width=True)
 
                 if st.button("✅  Confirmar importación", key="ap_import_confirm"):
                     ap_df  = load_ap()
                     imported, skipped_rows = [], []
                     for idx, row in df_import.iterrows():
                         try:
-                            pct_str  = str(row.get("pct_iva","21%")).replace("%","").strip()
-                            pct_num  = float(pct_str) / 100
-                            base     = float(row.get("base_imponible", 0))
-                            pagado_raw = row.get("pagado", 0)
+                            # ── % IVA: acepta decimal (0.21) o porcentaje ("21%" / "21") ──
+                            pct_raw = row.get("pct_iva", "21%")
                             try:
-                                pagado = float(pagado_raw)
+                                pct_num_raw = float(str(pct_raw).replace("%","").strip())
+                            except (ValueError, TypeError):
+                                pct_num_raw = 21.0
+                            if pct_num_raw < 1:          # decimal → multiplicar
+                                pct_pct = round(pct_num_raw * 100, 2)
+                                pct_num = pct_num_raw
+                            else:                        # ya es porcentaje
+                                pct_pct = pct_num_raw
+                                pct_num = pct_num_raw / 100
+
+                            base = float(row.get("base_imponible", 0) or 0)
+                            try:
+                                pagado = float(row.get("pagado", 0) or 0)
                             except (ValueError, TypeError):
                                 pagado = 0.0
-                            iva_v    = round(base * pct_num, 2)
-                            total_v  = round(base + iva_v, 2)
-                            pend_v   = round(total_v - pagado, 2)
-                            estado_v = "Pagado" if pend_v <= 0 else "Pendiente"
-                            fecha_str = str(row.get("fecha_factura",""))
-                            try:
-                                fecha_obj = pd.to_datetime(fecha_str, dayfirst=True).date()
-                            except Exception:
-                                fecha_obj = date.today()
-                            dias_vto_v = str(row.get("dias_vto","30")).strip()
-                            fvto = calc_fecha_vto(fecha_obj, dias_vto_v)
-                            autorizac = str(row.get("autorizacion","No")).strip()
-                            autorizac = "Sí" if autorizac.lower() in ["sí","si","yes","s"] else "No"
+
+                            iva_v   = round(base * pct_num, 2)
+                            total_v = round(base + iva_v, 2)
+                            pend_v  = max(0.0, round(total_v - pagado, 2))
+
+                            # ── Estado: de la columna o calculado ──
+                            estado_raw = str(row.get("estado_col","") or "").strip().lower()
+                            if estado_raw == "pagado":
+                                estado_v = "Pagado"
+                                pend_v   = 0.0
+                            elif pend_v <= 0:
+                                estado_v = "Pagado"
+                            else:
+                                estado_v = "Pendiente"
+
+                            # ── Fecha factura: "x emitir" / vacío → "" ──
+                            fecha_str = str(row.get("fecha_factura","") or "").strip()
+                            fecha_obj = None
+                            if fecha_str and fecha_str.lower() not in ["x emitir","nan","nat",""]:
+                                try:
+                                    ts = pd.to_datetime(fecha_str, dayfirst=True)
+                                    if not pd.isna(ts):
+                                        fecha_obj = ts.date()
+                                except Exception:
+                                    pass
+
+                            # ── Fecha vencimiento: columna directa OR columna Días ──
+                            fvto = None
+                            # 1. Columna "Fecha Vencimiento" (nueva plantilla)
+                            fvto_raw = row.get("fecha_vto_col", None)
+                            if fvto_raw is not None:
+                                try:
+                                    ts_v = pd.to_datetime(str(fvto_raw), dayfirst=True)
+                                    if not pd.isna(ts_v):
+                                        fvto = ts_v.date()
+                                except Exception:
+                                    pass
+                            # 2. Columna "Días Vencimiento" (legacy): si es fecha úsala, si es número calcula
+                            if fvto is None:
+                                dias_raw = row.get("dias_vto_col", None)
+                                if dias_raw is not None and str(dias_raw).strip() not in ["", "nan", "NaT"]:
+                                    try:
+                                        ts_d = pd.to_datetime(str(dias_raw), dayfirst=True)
+                                        if not pd.isna(ts_d):
+                                            fvto = ts_d.date()  # era una fecha directa
+                                    except Exception:
+                                        pass
+                                    if fvto is None and fecha_obj:
+                                        try:
+                                            dias_int = int(float(str(dias_raw).strip()))
+                                            fvto = fecha_obj + timedelta(days=dias_int)
+                                        except Exception:
+                                            pass
+
+                            dias_vto_lbl = str(fvto) if fvto else ""
+
+                            autorizac = str(row.get("autorizacion","No") or "No").strip()
+                            autorizac = "Sí" if autorizac.lower() in ["sí","si","yes","s","1","true"] else "No"
+
                             new_row = {
                                 "id":             _next_id(ap_df),
-                                "proveedor":      str(row.get("proveedor","")).strip(),
-                                "nro_factura":    str(row.get("nro_factura","")).strip(),
-                                "categoria":      str(row.get("categoria","Otros")).strip(),
-                                "fecha_factura":  str(fecha_obj),
-                                "dias_vto":       dias_vto_v,
+                                "proveedor":      str(row.get("proveedor","") or "").strip(),
+                                "nro_factura":    str(row.get("nro_factura","") or "").strip(),
+                                "categoria":      str(row.get("categoria","Otros") or "Otros").strip(),
+                                "fecha_factura":  str(fecha_obj) if fecha_obj else "",
+                                "dias_vto":       dias_vto_lbl,
                                 "fecha_vto":      str(fvto) if fvto else "",
                                 "fecha_pago_real":"",
                                 "base_imponible": base,
-                                "pct_iva":        f"{int(float(pct_str))}%",
+                                "pct_iva":        f"{int(pct_pct)}%",
                                 "iva":            iva_v,
                                 "total":          total_v,
                                 "pagado":         pagado,
@@ -313,7 +390,10 @@ with st.expander("📂  Importar múltiples facturas desde Excel"):
                             skipped_rows.append((idx, str(ex)))
                     if imported:
                         save_ap(ap_df)
-                        st.session_state["ap_import_msg"] = ("ok", len(imported))
+                        msg = f"✅ {len(imported)} factura(s) importada(s)."
+                        if skipped_rows:
+                            msg += f" ⚠️ {len(skipped_rows)} fila(s) omitida(s): {skipped_rows[:3]}"
+                        st.session_state["ap_import_msg"] = ("ok", msg)
                     else:
                         st.session_state["ap_import_msg"] = ("err", skipped_rows)
                     st.rerun()
@@ -321,7 +401,7 @@ with st.expander("📂  Importar múltiples facturas desde Excel"):
                 if "ap_import_msg" in st.session_state:
                     kind, payload = st.session_state.pop("ap_import_msg")
                     if kind == "ok":
-                        st.success(f"✅ {payload} factura(s) importada(s) correctamente.")
+                        st.success(payload)
                     else:
                         st.error(f"No se pudo importar ninguna fila. Detalles: {payload}")
         except Exception as e:
