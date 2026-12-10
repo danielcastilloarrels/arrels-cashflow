@@ -45,10 +45,10 @@ pend      = ap_df["pendiente"].sum() if not ap_df.empty else 0
 autorizado = ap_df.loc[
     (ap_df["autorizacion"]=="Sí") & (ap_df["estado"]=="Pendiente"),
     "pendiente"].sum() if not ap_df.empty else 0
-semana_end = today + pd.Timedelta(days=6-today.weekday())
+semana_end = today + timedelta(days=6-today.weekday())
 esta_sem  = ap_df.loc[
     (ap_df["estado"]=="Pendiente") &
-    ap_df["fecha_vto"].apply(lambda x: (today <= (parse_d(x) or today) <= semana_end.date())),
+    ap_df["fecha_vto"].apply(lambda x: (today <= (parse_d(x) or today) <= semana_end)),
     "pendiente"].sum() if not ap_df.empty else 0
 vencidos  = ap_df.loc[
     (ap_df["estado"]=="Pendiente") &

@@ -194,9 +194,9 @@ with st.expander("📂  Importar múltiples operaciones de confirming desde Exce
 
     template = pd.DataFrame(columns=[
         "Proveedor", "Nº Factura", "Fecha pago (DD/MM/AAAA)",
-        "Plazo (días)", "Importe (€)", "Notas"
+        "Plazo (días)", "Importe (€)", "Estado (Pendiente/Pagado)", "Notas"
     ])
-    template.loc[0] = ["Proveedor Ejemplo", "FAC-2026-001", "19/11/2026", "150", "3500", ""]
+    template.loc[0] = ["Proveedor Ejemplo", "FAC-2026-001", "19/11/2026", "150", "3500", "Pendiente", ""]
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
         template.to_excel(writer, index=False, sheet_name="Confirming")
@@ -216,12 +216,13 @@ with st.expander("📂  Importar múltiples operaciones de confirming desde Exce
             df_import.columns = df_import.columns.str.strip()
 
             col_map = {
-                "Proveedor":                  "proveedor",
-                "Nº Factura":                 "nro_factura",
-                "Fecha pago (DD/MM/AAAA)":    "fecha_pago",
-                "Plazo (días)":               "plazo_dias",
-                "Importe (€)":                "importe",
-                "Notas":                      "notas",
+                "Proveedor":                       "proveedor",
+                "Nº Factura":                      "nro_factura",
+                "Fecha pago (DD/MM/AAAA)":         "fecha_pago",
+                "Plazo (días)":                    "plazo_dias",
+                "Importe (€)":                     "importe",
+                "Estado (Pendiente/Pagado)":        "estado",
+                "Notas":                           "notas",
             }
             df_import = df_import.rename(columns=col_map)
             required = ["proveedor","importe"]
@@ -247,6 +248,9 @@ with st.expander("📂  Importar múltiples operaciones de confirming desde Exce
                             except Exception:
                                 fecha_obj = date.today()
                             fecha_vto_v = fecha_obj + timedelta(days=plazo_v)
+                            estado_raw = str(row.get("estado","Pendiente") or "Pendiente").strip()
+                            estado_v   = "Pagado" if estado_raw.lower() == "pagado" else "Pendiente"
+                            pendiente_v = 0.0 if estado_v == "Pagado" else importe_v
                             new_row = {
                                 "id":          _next_id(conf_df),
                                 "proveedor":   str(row.get("proveedor","")).strip(),
@@ -255,8 +259,8 @@ with st.expander("📂  Importar múltiples operaciones de confirming desde Exce
                                 "plazo_dias":  plazo_v,
                                 "fecha_vto":   str(fecha_vto_v),
                                 "importe":     importe_v,
-                                "estado":      "Pendiente",
-                                "pendiente":   importe_v,
+                                "estado":      estado_v,
+                                "pendiente":   pendiente_v,
                                 "notas":       str(row.get("notas","") or "").strip(),
                             }
                             conf_df = pd.concat([conf_df, pd.DataFrame([new_row])], ignore_index=True)
