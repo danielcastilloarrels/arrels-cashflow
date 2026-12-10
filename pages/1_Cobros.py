@@ -46,7 +46,7 @@ col1, col2, col3, col4 = st.columns(4)
 pend  = ar_df.loc[ar_df["estado"].isin(["Pendiente","Parcialmente cobrado"]),"pendiente"].sum() if not ar_df.empty else 0
 venc  = ar_df.loc[
     ar_df["estado"].isin(["Pendiente","Parcialmente cobrado"]) &
-    ar_df["fecha_vto"].apply(lambda x: (parse_d(x) or today) < today),
+    pd.to_datetime(ar_df["fecha_vto"], errors="coerce").lt(pd.Timestamp(today)),
     "pendiente"].sum() if not ar_df.empty else 0
 cobrado = ar_df.loc[ar_df["estado"]=="Cobrado","cobrado"].sum() if not ar_df.empty else 0
 n_fact  = len(ar_df[ar_df["estado"].isin(["Pendiente","Parcialmente cobrado"])]) if not ar_df.empty else 0

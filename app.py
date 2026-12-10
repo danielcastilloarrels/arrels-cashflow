@@ -55,7 +55,8 @@ week_end = today + timedelta(days=(6 - today.weekday()))
 
 def parse_date(val):
     try:
-        return pd.to_datetime(val).date()
+        ts = pd.to_datetime(val)
+        return None if pd.isna(ts) else ts.date()
     except Exception:
         return None
 
@@ -72,16 +73,18 @@ conf_pendiente  = conf_df.loc[conf_df["estado"] == "Pendiente",
 # Payments due this week
 pago_semana = 0.0
 if not ap_df.empty:
-    mask = ap_df["fecha_vto"].apply(
-        lambda x: (today <= parse_date(x) <= week_end) if parse_date(x) else False
-    ) & (ap_df["estado"] == "Pendiente")
+    _ap_vto = pd.to_datetime(ap_df["fecha_vto"], errors="coerce")
+    _today_ts = pd.Timestamp(today)
+    _week_ts  = pd.Timestamp(week_end)
+    mask = (_ap_vto.ge(_today_ts) & _ap_vto.le(_week_ts)) & (ap_df["estado"] == "Pendiente")
     pago_semana = ap_df.loc[mask, "pendiente"].sum()
 
 cobro_semana = 0.0
 if not ar_df.empty:
-    mask = ar_df["fecha_vto"].apply(
-        lambda x: (today <= parse_date(x) <= week_end) if parse_date(x) else False
-    ) & ar_df["estado"].isin(["Pendiente","Parcialmente cobrado"])
+    _ar_vto  = pd.to_datetime(ar_df["fecha_vto"], errors="coerce")
+    _today_ts = pd.Timestamp(today)
+    _week_ts  = pd.Timestamp(week_end)
+    mask = (_ar_vto.ge(_today_ts) & _ar_vto.le(_week_ts)) & ar_df["estado"].isin(["Pendiente","Parcialmente cobrado"])
     cobro_semana = ar_df.loc[mask, "pendiente"].sum()
 
 # ── KPI CARDS ─────────────────────────────────────────────────────────────────
@@ -114,9 +117,10 @@ else:
 
 # Overdue AP
 if not ap_df.empty:
+    _ap_vto2 = pd.to_datetime(ap_df["fecha_vto"], errors="coerce")
     overdue = ap_df[
         (ap_df["estado"] == "Pendiente") &
-        ap_df["fecha_vto"].apply(lambda x: parse_date(x) < today if parse_date(x) else False)
+        _ap_vto2.lt(pd.Timestamp(today))
     ]
     if not overdue.empty:
         alert(f"{len(overdue)} factura(s) de proveedores vencida(s) sin pagar — {fmt_eur(overdue['pendiente'].sum())} en total.", "amber")

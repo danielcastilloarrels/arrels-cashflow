@@ -50,13 +50,15 @@ next_sun = next_mon + timedelta(days=6)
 # ── KPI STRIP ─────────────────────────────────────────────────────────────────
 c1, c2, c3, c4 = st.columns(4)
 total_disp  = conf_df.loc[conf_df["estado"]=="Pendiente","pendiente"].sum() if not conf_df.empty else 0
+_vto_dt_conf = pd.to_datetime(conf_df["fecha_vto"], errors="coerce") if not conf_df.empty else pd.Series([], dtype="datetime64[ns]")
 vence_30    = conf_df.loc[
     (conf_df["estado"]=="Pendiente") &
-    conf_df["fecha_vto"].apply(lambda x: (parse_d(x) or today) <= today + timedelta(30)),
+    _vto_dt_conf.le(pd.Timestamp(today + timedelta(days=30))),
     "pendiente"].sum() if not conf_df.empty else 0
 saldo_prox  = conf_df.loc[
     (conf_df["estado"]=="Pendiente") &
-    conf_df["fecha_vto"].apply(lambda x: next_mon <= (parse_d(x) or today) <= next_sun),
+    _vto_dt_conf.ge(pd.Timestamp(next_mon)) &
+    _vto_dt_conf.le(pd.Timestamp(next_sun)),
     "pendiente"].sum() if not conf_df.empty else 0
 n_ops       = len(conf_df[conf_df["estado"]=="Pendiente"]) if not conf_df.empty else 0
 
