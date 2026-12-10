@@ -37,7 +37,9 @@ ar_df = load_ar()
 today = date.today()
 
 def parse_d(v):
-    try: return pd.to_datetime(v).date()
+    try:
+        ts = pd.to_datetime(v)
+        return None if pd.isna(ts) else ts.date()
     except: return None
 
 col1, col2, col3, col4 = st.columns(4)
@@ -145,7 +147,7 @@ else:
         if row["Estado"] == "Cobrado":          return ["background-color:#F0FFF4"]*len(row)
         if row["Estado"] == "Parcialmente cobrado": return ["background-color:#FFFDE7"]*len(row)
         fvto = parse_d(row["Fecha Vto."])
-        if fvto and fvto < today:               return ["background-color:#FFF0F0"]*len(row)
+        if fvto is not None and fvto < today:   return ["background-color:#FFF0F0"]*len(row)
         return [""]*len(row)
 
     styled = df_show.style.apply(row_color, axis=1).format({

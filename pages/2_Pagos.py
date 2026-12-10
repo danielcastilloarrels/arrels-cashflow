@@ -36,7 +36,9 @@ ap_df = load_ap()
 today = date.today()
 
 def parse_d(v):
-    try: return pd.to_datetime(v).date()
+    try:
+        ts = pd.to_datetime(v)
+        return None if pd.isna(ts) else ts.date()
     except: return None
 
 # ── SUMMARY METRICS ───────────────────────────────────────────────────────────
@@ -156,7 +158,7 @@ else:
         if row["Estado"] == "Pagado":    return ["background-color:#F0FFF4"]*len(row)
         if row["Estado"] == "Cancelado": return ["background-color:#F5F5F5"]*len(row)
         fvto = parse_d(row["Fecha Vto."])
-        if fvto and fvto < today:        return ["background-color:#FFF0F0"]*len(row)
+        if fvto is not None and fvto < today: return ["background-color:#FFF0F0"]*len(row)
         return [""]*len(row)
 
     styled = df_show.style.apply(row_color, axis=1).format({

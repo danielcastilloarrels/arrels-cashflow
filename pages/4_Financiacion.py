@@ -36,7 +36,9 @@ conf_df = load_conf()
 today   = date.today()
 
 def parse_d(v):
-    try: return pd.to_datetime(v).date()
+    try:
+        ts = pd.to_datetime(v)
+        return None if pd.isna(ts) else ts.date()
     except: return None
 
 def week_start(d: date) -> date:

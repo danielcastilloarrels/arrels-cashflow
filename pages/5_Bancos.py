@@ -237,7 +237,9 @@ else:
         df_view = df_view[df_view["cuenta"].isin(filtro_cuenta)]
 
     def parse_d(v):
-        try: return pd.to_datetime(v).date()
+        try:
+            ts = pd.to_datetime(v)
+            return None if pd.isna(ts) else ts.date()
         except: return None
 
     df_view["_fecha_d"] = df_view["fecha"].apply(parse_d)
