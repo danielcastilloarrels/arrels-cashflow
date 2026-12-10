@@ -48,13 +48,15 @@ autorizado = ap_df.loc[
 semana_end = today + timedelta(days=6-today.weekday())
 
 if not ap_df.empty:
-    _vto = ap_df["fecha_vto"].apply(parse_d)
-    _pend = ap_df["estado"] == "Pendiente"
-    esta_sem = ap_df.loc[
-        _pend & _vto.apply(lambda d: d is not None and today <= d <= semana_end),
+    _vto_dt     = pd.to_datetime(ap_df["fecha_vto"], errors="coerce")
+    _today_ts   = pd.Timestamp(today)
+    _semana_ts  = pd.Timestamp(semana_end)
+    _pend       = ap_df["estado"] == "Pendiente"
+    esta_sem    = ap_df.loc[
+        _pend & _vto_dt.ge(_today_ts) & _vto_dt.le(_semana_ts),
         "pendiente"].sum()
-    vencidos = ap_df.loc[
-        _pend & _vto.apply(lambda d: d is not None and d < today),
+    vencidos    = ap_df.loc[
+        _pend & _vto_dt.lt(_today_ts),
         "pendiente"].sum()
 else:
     esta_sem = 0
