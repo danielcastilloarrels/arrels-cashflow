@@ -48,8 +48,45 @@ for i, cuenta in enumerate(BANK_CUENTAS):
 
 st.markdown("---")
 
+# ── ENTRADA MANUAL ────────────────────────────────────────────────────────────
+section_title("➕  Añadir movimiento manualmente")
+
+with st.form("nuevo_movimiento", clear_on_submit=True):
+    r1c1, r1c2, r1c3 = st.columns([2, 2, 3])
+    cuenta_m  = r1c1.selectbox("Cuenta *", BANK_CUENTAS, key="bank_m_cuenta")
+    fecha_m   = r1c2.date_input("Fecha *", value=today, key="bank_m_fecha")
+    concepto_m= r1c3.text_input("Concepto *", placeholder="Descripción del movimiento")
+
+    r2c1, r2c2, r2c3, r2c4 = st.columns([2, 2, 2, 2])
+    categoria_m = r2c1.text_input("Categoría", placeholder="Nóminas, Alquiler…")
+    entrada_m   = r2c2.number_input("Entrada (+) €", min_value=0.0, step=100.0, value=0.0)
+    salida_m    = r2c3.number_input("Salida (-)  €", min_value=0.0, step=100.0, value=0.0)
+    saldo_m     = r2c4.number_input("Saldo €", step=100.0, value=0.0)
+
+    if st.form_submit_button("✅  Guardar movimiento", use_container_width=True):
+        if not concepto_m.strip():
+            st.error("El concepto es obligatorio.")
+        else:
+            bank_df2 = load_bank()
+            new_row = {
+                "id":       _next_id(bank_df2),
+                "cuenta":   cuenta_m,
+                "fecha":    str(fecha_m),
+                "concepto": concepto_m.strip(),
+                "categoria":categoria_m.strip(),
+                "entrada":  entrada_m,
+                "salida":   salida_m,
+                "saldo":    saldo_m,
+            }
+            bank_df2 = pd.concat([bank_df2, pd.DataFrame([new_row])], ignore_index=True)
+            save_bank(bank_df2)
+            st.success(f"Movimiento guardado en {cuenta_m}.")
+            st.rerun()
+
+st.markdown("---")
+
 # ── IMPORTAR EXTRACTO ─────────────────────────────────────────────────────────
-section_title("📂  Importar extracto bancario")
+section_title("📂  Importar extracto bancario (Excel del banco)")
 
 col_sel, col_info = st.columns([2, 3])
 cuenta_sel = col_sel.selectbox("Cuenta bancaria", BANK_CUENTAS, key="bank_cuenta_sel")
