@@ -86,14 +86,17 @@ with st.form("nueva_factura_ap", clear_on_submit=True):
     fecha_fac  = r1c3.date_input("Fecha factura *", value=today)
     categoria  = r1c4.selectbox("Categoría *", AP_CATEGORIAS)
 
-    r2c1, r2c2, r2c3, r2c4, r2c5 = st.columns([2, 2, 2, 2, 2])
+    r2c1, r2c2, r2c3, r2c4 = st.columns([2, 2, 2, 2])
     dias_vto   = r2c1.selectbox("Días de vencimiento *", AP_DIAS_VTO)
     base       = r2c2.number_input("Base imponible (€) *", min_value=0.0, step=100.0)
     pct_iva    = r2c3.selectbox("% IVA", AP_IVA)
     autorizac  = r2c4.selectbox("Autorización", AP_AUTORIZACION)
-    pagado_v   = r2c5.number_input("Ya pagado (€)", min_value=0.0, step=100.0, value=0.0)
 
-    notas      = st.text_input("Notas", placeholder="Opcional — condición de pago, departamento…")
+    r3c1, r3c2, r3c3 = st.columns([2, 2, 4])
+    aranceles_v = r3c1.number_input("Aranceles (€)", min_value=0.0, step=10.0, value=0.0,
+                                     help="Gastos de aduana / Fedex — se suman al total después del IVA")
+    pagado_v   = r3c2.number_input("Ya pagado (€)", min_value=0.0, step=100.0, value=0.0)
+    notas      = r3c3.text_input("Notas", placeholder="Opcional — condición de pago, departamento…")
 
     submitted = st.form_submit_button("✅  Guardar factura", use_container_width=True)
 
@@ -105,7 +108,7 @@ with st.form("nueva_factura_ap", clear_on_submit=True):
         else:
             pct_num  = float(pct_iva.replace("%","")) / 100
             iva_v    = round(base * pct_num, 2)
-            total_v  = round(base + iva_v, 2)
+            total_v  = round(base + iva_v + aranceles_v, 2)
             pend_v   = round(total_v - pagado_v, 2)
             estado_v = "Pagado" if pend_v <= 0 else "Pendiente"
             fvto     = calc_fecha_vto(fecha_fac, dias_vto)
@@ -121,6 +124,7 @@ with st.form("nueva_factura_ap", clear_on_submit=True):
                 "base_imponible": base,
                 "pct_iva":        pct_iva,
                 "iva":            iva_v,
+                "aranceles":      aranceles_v,
                 "total":          total_v,
                 "pagado":         pagado_v,
                 "pendiente":      pend_v,
@@ -136,8 +140,8 @@ ap_df = load_ap()
 section_title("📋  Facturas de proveedores")
 
 fc1, fc2, fc3 = st.columns([2, 2, 2])
-filtro_estado = fc1.multiselect("Estado", AP_ESTADOS, default=["Pendiente"])
-filtro_cat    = fc2.multiselect("Categoría", AP_CATEGORIAS, default=AP_CATEGORIAS)
+filtro_estado = fc1.multiselect("Estado", AP_ESTADOS, default=[])
+filtro_cat    = fc2.multiselect("Categoría", AP_CATEGORIAS, default=[])
 filtro_txt    = fc3.text_input("Buscar proveedor", placeholder="Escribe para filtrar…")
 
 if ap_df.empty:
@@ -149,10 +153,18 @@ else:
     if filtro_txt.strip():
         df_view = df_view[df_view["proveedor"].str.contains(filtro_txt.strip(), case=False, na=False)]
 
-    df_show = df_view[["proveedor","nro_factura","categoria","fecha_factura",
-                         "fecha_vto","total","pagado","pendiente","autorizacion","estado","notas"]].copy()
-    df_show.columns = ["Proveedor","Nº Factura","Categoría","Fecha Fact.",
-                        "Fecha Vto.","Total €","Pagado €","Pendiente €","Autorizado","Estado","Notas"]
+    def fmt_date(v):
+        try:
+            ts = pd.to_datetime(v)
+            return ts.strftime("%d/%m/%y") if not pd.isna(ts) else ""
+        except: return ""
+
+    df_show = df_view[["id","proveedor","nro_factura","categoria","fecha_factura",
+                         "fecha_vto","base_imponible","iva","aranceles","total","pagado","pendiente","autorizacion","estado","notas"]].copy()
+    df_show["fecha_factura"] = df_show["fecha_factura"].apply(fmt_date)
+    df_show["fecha_vto"]     = df_show["fecha_vto"].apply(fmt_date)
+    df_show.columns = ["ID","Proveedor","Nº Factura","Categoría","Fecha Fact.",
+                        "Fecha Vto.","Base €","IVA €","Aranceles €","Total €","Pagado €","Pendiente €","Autorizado","Estado","Notas"]
 
     def row_color(row):
         if row["Estado"] == "Pagado":    return ["background-color:#F0FFF4"]*len(row)
@@ -162,12 +174,23 @@ else:
         return [""]*len(row)
 
     styled = df_show.style.apply(row_color, axis=1).format({
+        "Base €":      lambda x: fmt_eur(x) if isinstance(x,(int,float)) else x,
+        "IVA €":       lambda x: fmt_eur(x) if isinstance(x,(int,float)) else x,
+        "Aranceles €": lambda x: fmt_eur(x) if isinstance(x,(int,float)) else x,
         "Total €":     lambda x: fmt_eur(x) if isinstance(x,(int,float)) else x,
         "Pagado €":    lambda x: fmt_eur(x) if isinstance(x,(int,float)) else x,
         "Pendiente €": lambda x: fmt_eur(x) if isinstance(x,(int,float)) else x,
     })
-    st.dataframe(styled, use_container_width=True, height=380)
+    st.dataframe(styled, use_container_width=True, height=380, hide_index=True)
     st.caption(f"{len(df_view)} factura(s) · Pendiente total: **{fmt_eur(df_view['pendiente'].sum())}**")
+
+    # ── Descarga XLS ──────────────────────────────────────────────────────────
+    buf_xls = io.BytesIO()
+    with pd.ExcelWriter(buf_xls, engine="openpyxl") as writer:
+        df_show.to_excel(writer, index=False, sheet_name="Pagos")
+    st.download_button("⬇️  Descargar Excel", data=buf_xls.getvalue(),
+                       file_name="pagos.xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
     # ── Categoría breakdown ────────────────────────────────────────────────────
     if len(df_view) > 1:
@@ -186,8 +209,11 @@ else:
 
     # ── Edit/Delete ────────────────────────────────────────────────────────────
     with st.expander("✏️  Marcar como pagado / eliminar"):
+        st.markdown("Selecciona el **ID** de la factura (visible en la columna ID de la tabla).")
         ids    = ap_df["id"].tolist()
-        sel_id = st.selectbox("ID de factura", ids, key="ap_edit_id")
+        id_labels = [f"ID {r['id']} — {r['proveedor']} · {r.get('nro_factura','')}" for _, r in ap_df.iterrows()]
+        sel_idx = st.selectbox("Factura", range(len(ids)), format_func=lambda i: id_labels[i], key="ap_edit_id")
+        sel_id  = ids[sel_idx]
         row    = ap_df[ap_df["id"] == sel_id].iloc[0]
         ec1, ec2, ec3, ec4 = st.columns(4)
         new_pagado  = ec1.number_input("Pagado (€)", value=float(row["pagado"]),
@@ -231,15 +257,15 @@ with st.expander("📂  Importar múltiples facturas desde Excel"):
     template = pd.DataFrame(columns=[
         "Proveedor", "Nº Factura", "Categoría", "Fecha Factura (DD/MM/AAAA)",
         "Fecha Vencimiento (DD/MM/AAAA)", "Base Imponible (€)", "% IVA",
-        "Ya Pagado (€)", "Estado (Pendiente/Pagado)", "Autorización (Sí/No)", "Notas"
+        "Aranceles (€)", "Ya Pagado (€)", "Estado (Pendiente/Pagado)", "Autorización (Sí/No)", "Notas"
     ])
     template.loc[0] = [
         "Proveedor Ejemplo", "FAC-2026-001", "Producción Textil", "01/12/2026",
-        "31/01/2027", "3000", "21%", "0", "Pendiente", "Sí", "Pago 60 días"
+        "31/01/2027", "3000", "21%", "0", "0", "Pendiente", "Sí", "Pago 60 días"
     ]
     template.loc[1] = [
-        "Proveedor Pagado", "FAC-2026-002", "Logística", "15/11/2026",
-        "15/12/2026", "1500", "21%", "1815", "Pagado", "Sí", ""
+        "FedEx", "FAC-2026-002", "Logística", "15/11/2026",
+        "15/12/2026", "500", "21%", "120", "0", "Pendiente", "Sí", "Incluye aranceles aduana"
     ]
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as writer:
@@ -264,10 +290,11 @@ with st.expander("📂  Importar múltiples facturas desde Excel"):
                 "Nº Factura":                       "nro_factura",
                 "Categoría":                        "categoria",
                 "Fecha Factura (DD/MM/AAAA)":       "fecha_factura",
-                "Días Vencimiento":                 "dias_vto_col",   # legacy column
-                "Fecha Vencimiento (DD/MM/AAAA)":   "fecha_vto_col",  # new direct-date column
+                "Días Vencimiento":                 "dias_vto_col",
+                "Fecha Vencimiento (DD/MM/AAAA)":   "fecha_vto_col",
                 "Base Imponible (€)":               "base_imponible",
                 "% IVA":                            "pct_iva",
+                "Aranceles (€)":                    "aranceles_col",
                 "Ya Pagado (€)":                    "pagado",
                 "Estado (Pendiente/Pagado)":        "estado_col",
                 "Autorización (Sí/No)":             "autorizacion",
@@ -307,8 +334,12 @@ with st.expander("📂  Importar múltiples facturas desde Excel"):
                             except (ValueError, TypeError):
                                 pagado = 0.0
 
+                            try:
+                                aranceles_v = float(row.get("aranceles_col", 0) or 0)
+                            except (ValueError, TypeError):
+                                aranceles_v = 0.0
                             iva_v   = round(base * pct_num, 2)
-                            total_v = round(base + iva_v, 2)
+                            total_v = round(base + iva_v + aranceles_v, 2)
                             pend_v  = max(0.0, round(total_v - pagado, 2))
 
                             # ── Estado: de la columna o calculado ──
@@ -377,6 +408,7 @@ with st.expander("📂  Importar múltiples facturas desde Excel"):
                                 "base_imponible": base,
                                 "pct_iva":        f"{int(pct_pct)}%",
                                 "iva":            iva_v,
+                                "aranceles":      aranceles_v,
                                 "total":          total_v,
                                 "pagado":         pagado,
                                 "pendiente":      pend_v,

@@ -32,7 +32,7 @@ st.sidebar.page_link("pages/6_IVA.py",          label="🧾  IVA")
 page_header("📥", "Cobros — Cuentas por Cobrar (AR)",
             subtitle="Registra aquí las facturas emitidas a clientes")
 
-# ── SUMMARY METRICS ───────────────────────────────────────────────────────────
+# ── HELPERS ───────────────────────────────────────────────────────────────────
 ar_df = load_ar()
 today = date.today()
 
@@ -42,6 +42,11 @@ def parse_d(v):
         return None if pd.isna(ts) else ts.date()
     except: return None
 
+def fmt_date(v):
+    d = parse_d(v)
+    return d.strftime("%d/%m/%y") if d else ""
+
+# ── SUMMARY METRICS ───────────────────────────────────────────────────────────
 col1, col2, col3, col4 = st.columns(4)
 pend  = ar_df.loc[ar_df["estado"].isin(["Pendiente","Parcialmente cobrado"]),"pendiente"].sum() if not ar_df.empty else 0
 venc  = ar_df.loc[
@@ -67,10 +72,11 @@ section_title("➕  Registrar nueva factura de cobro")
 with st.form("nueva_factura_ar", clear_on_submit=True):
     st.markdown('<div class="form-panel">', unsafe_allow_html=True)
 
-    r1c1, r1c2, r1c3 = st.columns([3, 2, 2])
+    r1c1, r1c2, r1c3, r1c4 = st.columns([3, 2, 2, 2])
     cliente    = r1c1.text_input("Cliente *", placeholder="Nombre del cliente o tienda")
-    fecha_fac  = r1c2.date_input("Fecha factura *", value=today)
-    categoria  = r1c3.selectbox("Categoría *", AR_CATEGORIAS)
+    nro_fac    = r1c2.text_input("Nº Factura", placeholder="FAC-2026-001")
+    fecha_fac  = r1c3.date_input("Fecha factura *", value=today)
+    categoria  = r1c4.selectbox("Categoría *", AR_CATEGORIAS)
 
     r2c1, r2c2, r2c3, r2c4 = st.columns([2, 2, 2, 2])
     dias_vto   = r2c1.selectbox("Días de vencimiento *", AR_DIAS_VTO)
@@ -98,6 +104,7 @@ with st.form("nueva_factura_ar", clear_on_submit=True):
 
             add_ar_row({
                 "cliente":        cliente.strip(),
+                "nro_factura":    nro_fac.strip(),
                 "categoria":      categoria,
                 "fecha_factura":  str(fecha_fac),
                 "dias_vto":       dias_vto,
@@ -119,10 +126,10 @@ ar_df = load_ar()
 
 section_title("📋  Facturas registradas")
 
-# Filtros
+# Filtros — sin selección por defecto (muestra todo)
 fc1, fc2, fc3 = st.columns([2, 2, 2])
-filtro_estado = fc1.multiselect("Estado", AR_ESTADOS, default=["Pendiente","Parcialmente cobrado"])
-filtro_cat    = fc2.multiselect("Categoría", AR_CATEGORIAS, default=AR_CATEGORIAS)
+filtro_estado = fc1.multiselect("Estado", AR_ESTADOS, default=[])
+filtro_cat    = fc2.multiselect("Categoría", AR_CATEGORIAS, default=[])
 filtro_txt    = fc3.text_input("Buscar cliente", placeholder="Escribe para filtrar…")
 
 if ar_df.empty:
@@ -136,33 +143,46 @@ else:
     if filtro_txt.strip():
         df_view = df_view[df_view["cliente"].str.contains(filtro_txt.strip(), case=False, na=False)]
 
-    # Format display
-    df_show = df_view[["cliente","categoria","fecha_factura","fecha_vto",
-                         "dias_vto","total","cobrado","pendiente","estado","notas"]].copy()
-    df_show.columns = ["Cliente","Categoría","Fecha Fact.","Fecha Vto.",
-                        "Plazo","Total €","Cobrado €","Pendiente €","Estado","Notas"]
+    # Format display — fechas DD/MM/AA, ID visible
+    df_show = df_view[["id","cliente","nro_factura","categoria","fecha_factura","fecha_vto",
+                         "base_imponible","pct_iva","iva","total","cobrado","pendiente","estado","notas"]].copy()
+    df_show["fecha_factura"] = df_show["fecha_factura"].apply(fmt_date)
+    df_show["fecha_vto"]     = df_show["fecha_vto"].apply(fmt_date)
+    df_show.columns = ["ID","Cliente","Nº Factura","Categoría","Fecha Fact.","Fecha Vto.",
+                        "Base €","IVA %","IVA €","Total €","Cobrado €","Pendiente €","Estado","Notas"]
 
-    # Colour-code estado
     def row_color(row):
-        if row["Estado"] == "Cobrado":          return ["background-color:#F0FFF4"]*len(row)
+        if row["Estado"] == "Cobrado":              return ["background-color:#F0FFF4"]*len(row)
         if row["Estado"] == "Parcialmente cobrado": return ["background-color:#FFFDE7"]*len(row)
         fvto = parse_d(row["Fecha Vto."])
-        if fvto is not None and fvto < today:   return ["background-color:#FFF0F0"]*len(row)
+        if fvto is not None and fvto < today:       return ["background-color:#FFF0F0"]*len(row)
         return [""]*len(row)
 
     styled = df_show.style.apply(row_color, axis=1).format({
+        "Base €":      lambda x: fmt_eur(x) if isinstance(x, (int, float)) else x,
+        "IVA €":       lambda x: fmt_eur(x) if isinstance(x, (int, float)) else x,
         "Total €":     lambda x: fmt_eur(x) if isinstance(x, (int, float)) else x,
         "Cobrado €":   lambda x: fmt_eur(x) if isinstance(x, (int, float)) else x,
         "Pendiente €": lambda x: fmt_eur(x) if isinstance(x, (int, float)) else x,
     })
-    st.dataframe(styled, use_container_width=True, height=400)
+    st.dataframe(styled, use_container_width=True, height=400, hide_index=True)
     st.caption(f"{len(df_view)} factura(s) · Pendiente total: **{fmt_eur(df_view['pendiente'].sum())}**")
+
+    # ── Descarga XLS ──────────────────────────────────────────────────────────
+    buf_xls = io.BytesIO()
+    with pd.ExcelWriter(buf_xls, engine="openpyxl") as writer:
+        df_show.to_excel(writer, index=False, sheet_name="Cobros")
+    st.download_button("⬇️  Descargar Excel", data=buf_xls.getvalue(),
+                       file_name="cobros.xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
     # ── EDIT / DELETE ──────────────────────────────────────────────────────────
     with st.expander("✏️  Editar o eliminar una factura"):
-        st.markdown("Selecciona el ID de la factura que quieres modificar.")
+        st.markdown("Selecciona el **ID** de la factura (visible en la columna ID de la tabla).")
         ids = ar_df["id"].tolist()
-        sel_id = st.selectbox("ID de factura", ids, key="ar_edit_id")
+        id_labels = [f"ID {r['id']} — {r['cliente']} · {r.get('nro_factura','')}" for _, r in ar_df.iterrows()]
+        sel_idx = st.selectbox("Factura", range(len(ids)), format_func=lambda i: id_labels[i], key="ar_edit_id")
+        sel_id  = ids[sel_idx]
         row = ar_df[ar_df["id"] == sel_id].iloc[0]
 
         ec1, ec2, ec3, ec4 = st.columns(4)
@@ -187,19 +207,26 @@ else:
             save_ar(ar_df)
             st.success("Factura eliminada."); st.rerun()
 
+# ── BORRAR TODOS LOS DATOS ────────────────────────────────────────────────────
+st.markdown("---")
+with st.expander("🗑️  Borrar TODOS los datos de Cobros"):
+    st.warning("⚠️ Esta acción elimina **todas** las facturas de cobro. No se puede deshacer.")
+    if st.button("Confirmar borrado completo", key="ar_clear_all"):
+        save_ar(pd.DataFrame(columns=load_ar().columns))
+        st.success("Datos de Cobros eliminados correctamente.")
+        st.rerun()
+
 # ── IMPORTAR DESDE EXCEL ──────────────────────────────────────────────────────
 st.markdown("---")
 with st.expander("📂  Importar múltiples facturas desde Excel"):
     st.markdown("**Paso 1** — Descarga la plantilla, rellénala y guárdala.")
 
-    # Generar plantilla descargable
     template = pd.DataFrame(columns=[
-        "Cliente", "Categoría", "Fecha Factura (DD/MM/AAAA)",
+        "Cliente", "Nº Factura", "Categoría", "Fecha Factura (DD/MM/AAAA)",
         "Días Vencimiento", "Base Imponible (€)", "% IVA", "Ya Cobrado (€)", "Notas"
     ])
-    # Añadir fila de ejemplo
     template.loc[0] = [
-        "Tienda Ejemplo", "Wholesale cash-in", "01/12/2026",
+        "Tienda Ejemplo", "FAC-2026-001", "Wholesale cash-in", "01/12/2026",
         "30", "5000", "21%", "0", "Pago confirmado"
     ]
     buf = io.BytesIO()
@@ -220,9 +247,9 @@ with st.expander("📂  Importar múltiples facturas desde Excel"):
             df_import = pd.read_excel(uploaded)
             df_import.columns = df_import.columns.str.strip()
 
-            # Mapeo de columnas
             col_map = {
                 "Cliente":                    "cliente",
+                "Nº Factura":                 "nro_factura",
                 "Categoría":                  "categoria",
                 "Fecha Factura (DD/MM/AAAA)": "fecha_factura",
                 "Días Vencimiento":            "dias_vto",
@@ -237,45 +264,58 @@ with st.expander("📂  Importar múltiples facturas desde Excel"):
             if missing:
                 st.error(f"Faltan columnas: {missing}. Usa la plantilla.")
             else:
-                # Preview
+                show_cols = [c for c in ["cliente","nro_factura","categoria","fecha_factura","base_imponible","pct_iva"] if c in df_import.columns]
                 st.markdown(f"**{len(df_import)} facturas encontradas — previsualización:**")
-                st.dataframe(df_import[["cliente","categoria","fecha_factura","base_imponible","pct_iva"]],
-                             use_container_width=True)
+                st.dataframe(df_import[show_cols], use_container_width=True)
 
                 if st.button("✅  Confirmar importación", key="ar_import_confirm"):
                     ar_df  = load_ar()
                     imported, skipped_rows = [], []
                     for idx, row in df_import.iterrows():
                         try:
-                            pct_str  = str(row.get("pct_iva","21%")).replace("%","").strip()
-                            pct_num  = float(pct_str) / 100
-                            base     = float(row.get("base_imponible", 0))
-                            # "Ya Cobrado" puede ser texto ("Pendiente") → tratar como 0
-                            cobrado_raw = row.get("cobrado", 0)
+                            pct_raw = row.get("pct_iva", "21%")
                             try:
-                                cobrado = float(cobrado_raw)
+                                pct_num_raw = float(str(pct_raw).replace("%","").strip())
+                            except (ValueError, TypeError):
+                                pct_num_raw = 21.0
+                            if pct_num_raw < 1:
+                                pct_pct = round(pct_num_raw * 100, 2)
+                                pct_num = pct_num_raw
+                            else:
+                                pct_pct = pct_num_raw
+                                pct_num = pct_num_raw / 100
+
+                            base = float(row.get("base_imponible", 0) or 0)
+                            try:
+                                cobrado = float(row.get("cobrado", 0) or 0)
                             except (ValueError, TypeError):
                                 cobrado = 0.0
-                            iva_v    = round(base * pct_num, 2)
-                            total_v  = round(base + iva_v, 2)
-                            pend_v   = round(total_v - cobrado, 2)
+                            iva_v   = round(base * pct_num, 2)
+                            total_v = round(base + iva_v, 2)
+                            pend_v  = max(0.0, round(total_v - cobrado, 2))
                             estado_v = "Cobrado" if pend_v <= 0 else ("Parcialmente cobrado" if cobrado > 0 else "Pendiente")
-                            fecha_str = str(row.get("fecha_factura",""))
-                            try:
-                                fecha_obj = pd.to_datetime(fecha_str, dayfirst=True).date()
-                            except Exception:
-                                fecha_obj = date.today()
-                            dias_vto_v = str(row.get("dias_vto","30")).strip()
-                            fvto = calc_fecha_vto(fecha_obj, dias_vto_v)
+
+                            fecha_str = str(row.get("fecha_factura","") or "").strip()
+                            fecha_obj = None
+                            if fecha_str and fecha_str.lower() not in ["x emitir","nan","nat",""]:
+                                try:
+                                    ts = pd.to_datetime(fecha_str, dayfirst=True)
+                                    if not pd.isna(ts): fecha_obj = ts.date()
+                                except: pass
+
+                            dias_vto_v = str(row.get("dias_vto","30") or "30").strip()
+                            fvto = calc_fecha_vto(fecha_obj, dias_vto_v) if fecha_obj else None
+
                             new_row = {
                                 "id":             _next_id(ar_df),
-                                "cliente":        str(row.get("cliente","")).strip(),
-                                "categoria":      str(row.get("categoria","Otros")).strip(),
-                                "fecha_factura":  str(fecha_obj),
+                                "cliente":        str(row.get("cliente","") or "").strip(),
+                                "nro_factura":    str(row.get("nro_factura","") or "").strip(),
+                                "categoria":      str(row.get("categoria","Otros") or "Otros").strip(),
+                                "fecha_factura":  str(fecha_obj) if fecha_obj else "",
                                 "dias_vto":       dias_vto_v,
                                 "fecha_vto":      str(fvto) if fvto else "",
                                 "base_imponible": base,
-                                "pct_iva":        f"{int(float(pct_str))}%",
+                                "pct_iva":        f"{int(pct_pct)}%",
                                 "iva":            iva_v,
                                 "total":          total_v,
                                 "cobrado":        cobrado,
@@ -289,16 +329,17 @@ with st.expander("📂  Importar múltiples facturas desde Excel"):
                             skipped_rows.append((idx, str(ex)))
                     if imported:
                         save_ar(ar_df)
-                        st.session_state["ar_import_msg"] = ("ok", len(imported))
+                        msg = f"✅ {len(imported)} factura(s) importada(s)."
+                        if skipped_rows: msg += f" ⚠️ {len(skipped_rows)} omitida(s)."
+                        st.session_state["ar_import_msg"] = ("ok", msg)
                     else:
                         st.session_state["ar_import_msg"] = ("err", skipped_rows)
                     st.rerun()
 
-                # Mostrar resultado persistente tras el rerun
                 if "ar_import_msg" in st.session_state:
                     kind, payload = st.session_state.pop("ar_import_msg")
                     if kind == "ok":
-                        st.success(f"✅ {payload} factura(s) importada(s) correctamente.")
+                        st.success(payload)
                     else:
                         st.error(f"No se pudo importar ninguna fila. Detalles: {payload}")
         except Exception as e:

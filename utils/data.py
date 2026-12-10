@@ -95,7 +95,7 @@ def _save(sheet_name: str, df: pd.DataFrame):
 
 # ── SCHEMAS ───────────────────────────────────────────────────────────────────
 AR_COLS = {
-    "id": "object", "cliente": "object", "categoria": "object",
+    "id": "object", "cliente": "object", "nro_factura": "object", "categoria": "object",
     "fecha_factura": "object", "dias_vto": "object", "fecha_vto": "object",
     "base_imponible": "float64", "pct_iva": "object", "iva": "float64",
     "total": "float64", "cobrado": "float64", "pendiente": "float64",
@@ -105,7 +105,7 @@ AP_COLS = {
     "id": "object", "proveedor": "object", "nro_factura": "object",
     "categoria": "object", "fecha_factura": "object", "dias_vto": "object",
     "fecha_vto": "object", "fecha_pago_real": "object", "base_imponible": "float64",
-    "pct_iva": "object", "iva": "float64", "total": "float64",
+    "pct_iva": "object", "iva": "float64", "aranceles": "float64", "total": "float64",
     "pagado": "float64", "pendiente": "float64", "autorizacion": "object",
     "estado": "object", "notas": "object",
 }

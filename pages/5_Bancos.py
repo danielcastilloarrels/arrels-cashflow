@@ -228,7 +228,7 @@ if bank_df.empty:
     st.info("Aún no hay movimientos importados. Usa el importador de arriba.")
 else:
     fc1, fc2, fc3 = st.columns([2, 2, 2])
-    filtro_cuenta = fc1.multiselect("Cuenta", BANK_CUENTAS, default=BANK_CUENTAS)
+    filtro_cuenta = fc1.multiselect("Cuenta", BANK_CUENTAS, default=[])
     filtro_desde  = fc2.date_input("Desde", value=date(today.year, 1, 1))
     filtro_hasta  = fc3.date_input("Hasta", value=today)
 
@@ -249,7 +249,15 @@ else:
     df_view = df_view.drop(columns=["_fecha_d","id"])
     df_view = df_view.sort_values("fecha", ascending=False)
 
-    df_show = df_view.rename(columns={
+    def _fmt_bk(v):
+        try:
+            ts = pd.to_datetime(v)
+            return ts.strftime("%d/%m/%y") if not pd.isna(ts) else ""
+        except: return ""
+
+    df_show = df_view.copy()
+    df_show["fecha"] = df_show["fecha"].apply(_fmt_bk)
+    df_show = df_show.rename(columns={
         "cuenta":"Cuenta","fecha":"Fecha","concepto":"Concepto",
         "categoria":"Categoría","entrada":"Entrada (+)","salida":"Salida (-)","saldo":"Saldo"
     })
@@ -264,13 +272,21 @@ else:
         "Salida (-)":  lambda x: fmt_eur(x) if x and x != 0 else "",
         "Saldo":       lambda x: fmt_eur(x) if isinstance(x,(int,float)) else x,
     })
-    st.dataframe(styled, use_container_width=True, height=420)
+    st.dataframe(styled, use_container_width=True, height=420, hide_index=True)
     st.caption(f"{len(df_view)} movimientos · "
                f"Total entradas: **{fmt_eur(df_view['entrada'].sum())}** · "
                f"Total salidas: **{fmt_eur(df_view['salida'].sum())}**")
 
+    # ── Descarga XLS ──────────────────────────────────────────────────────────
+    _buf_bk = io.BytesIO()
+    with pd.ExcelWriter(_buf_bk, engine="openpyxl") as _w:
+        df_show.to_excel(_w, index=False, sheet_name="Bancos")
+    st.download_button("⬇️  Descargar Excel", data=_buf_bk.getvalue(),
+                       file_name="bancos.xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
     # ── Eliminar extracto de una cuenta ───────────────────────────────────────
-    with st.expander("🗑️  Eliminar todos los movimientos de una cuenta"):
+    with st.expander("🗑️  Eliminar movimientos de una cuenta"):
         cuenta_del = st.selectbox("Cuenta a eliminar", BANK_CUENTAS, key="bank_del_cuenta")
         if st.button("Eliminar extracto completo", type="secondary", key="bank_del_btn"):
             bank_df2 = load_bank()
@@ -278,3 +294,12 @@ else:
             save_bank(bank_df2)
             st.success(f"Movimientos de {cuenta_del} eliminados.")
             st.rerun()
+
+# ── BORRAR TODOS LOS DATOS ────────────────────────────────────────────────────
+st.markdown("---")
+with st.expander("🗑️  Borrar TODOS los movimientos bancarios"):
+    st.warning("⚠️ Esta acción elimina **todos** los movimientos de todas las cuentas. No se puede deshacer.")
+    if st.button("Confirmar borrado completo", key="bank_clear_all"):
+        save_bank(pd.DataFrame(columns=load_bank().columns))
+        st.success("Todos los movimientos bancarios eliminados.")
+        st.rerun()

@@ -119,7 +119,7 @@ with st.form("nueva_conf", clear_on_submit=True):
 conf_df = load_conf()
 section_title("📋  Operaciones de confirming")
 
-filtro = st.multiselect("Estado", CONF_ESTADOS, default=["Pendiente"])
+filtro = st.multiselect("Estado", CONF_ESTADOS, default=[])
 
 if conf_df.empty:
     st.info("Sin operaciones de confirming registradas.")
@@ -130,9 +130,17 @@ else:
         lambda x: (parse_d(x) - today).days if parse_d(x) else None
     )
 
-    df_show = df_view[["proveedor","nro_factura","fecha_pago","plazo_dias",
+    def _fmt_d(v):
+        try:
+            ts = pd.to_datetime(v)
+            return ts.strftime("%d/%m/%y") if not pd.isna(ts) else ""
+        except: return ""
+
+    df_show = df_view[["id","proveedor","nro_factura","fecha_pago","plazo_dias",
                          "fecha_vto","importe","pendiente","estado","dias_rest","notas"]].copy()
-    df_show.columns = ["Proveedor","Nº Factura","Fecha de pago","Plazo (días)",
+    df_show["fecha_pago"] = df_show["fecha_pago"].apply(_fmt_d)
+    df_show["fecha_vto"]  = df_show["fecha_vto"].apply(_fmt_d)
+    df_show.columns = ["ID","Proveedor","Nº Factura","Fecha de pago","Plazo (días)",
                         "Vencimiento","Importe €","Pendiente €","Estado","Días restantes","Notas"]
 
     def row_color(row):
@@ -147,8 +155,18 @@ else:
         "Importe €":   lambda x: fmt_eur(x) if isinstance(x,(int,float)) else x,
         "Pendiente €": lambda x: fmt_eur(x) if isinstance(x,(int,float)) else x,
     })
-    st.dataframe(styled, use_container_width=True, height=360)
+    st.dataframe(styled, use_container_width=True, height=360, hide_index=True)
     st.caption(f"{len(df_view)} operación(es) · Pendiente total: **{fmt_eur(df_view['pendiente'].sum())}**")
+    st.info("🔴 Rojo = vencimiento ya pasado (el banco ya ha cargado el importe). "
+            "🟡 Amarillo = vence en los próximos 7 días (preparar liquidez).")
+
+    # ── Descarga XLS ──────────────────────────────────────────────────────────
+    _buf_xls = io.BytesIO()
+    with pd.ExcelWriter(_buf_xls, engine="openpyxl") as _w:
+        df_show.to_excel(_w, index=False, sheet_name="Financiacion")
+    st.download_button("⬇️  Descargar Excel", data=_buf_xls.getvalue(),
+                       file_name="financiacion.xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
     # ── Vencimientos por semana ────────────────────────────────────────────────
     if not df_view.empty:
@@ -179,8 +197,11 @@ else:
 
     # ── Mark as paid ──────────────────────────────────────────────────────────
     with st.expander("✏️  Marcar como pagado / eliminar"):
-        ids    = conf_df["id"].tolist()
-        sel_id = st.selectbox("ID de operación", ids, key="conf_edit_id")
+        st.markdown("Selecciona el **ID** (visible en la tabla).")
+        ids = conf_df["id"].tolist()
+        id_labels = [f"ID {r['id']} — {r['proveedor']} · {r.get('nro_factura','')}" for _, r in conf_df.iterrows()]
+        sel_idx = st.selectbox("Operación", range(len(ids)), format_func=lambda i: id_labels[i], key="conf_edit_id")
+        sel_id  = ids[sel_idx]
         row    = conf_df[conf_df["id"]==sel_id].iloc[0]
         bc1, bc2 = st.columns(2)
         if bc1.button("✅ Marcar como Pagado", key="conf_paid"):
@@ -190,6 +211,15 @@ else:
         if bc2.button("🗑️ Eliminar", key="conf_del"):
             conf_df = conf_df[conf_df["id"]!=sel_id]
             save_conf(conf_df); st.success("Eliminado."); st.rerun()
+
+# ── BORRAR TODOS LOS DATOS ────────────────────────────────────────────────────
+st.markdown("---")
+with st.expander("🗑️  Borrar TODOS los datos de Financiación"):
+    st.warning("⚠️ Esta acción elimina **todas** las operaciones de confirming. No se puede deshacer.")
+    if st.button("Confirmar borrado completo", key="conf_clear_all"):
+        save_conf(pd.DataFrame(columns=load_conf().columns))
+        st.success("Datos de Financiación eliminados correctamente.")
+        st.rerun()
 
 # ── IMPORTAR DESDE EXCEL ──────────────────────────────────────────────────────
 st.markdown("---")
