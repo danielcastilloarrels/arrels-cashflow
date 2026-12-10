@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import streamlit as st
 import pandas as pd
 import io
-from datetime import date
+from datetime import date, timedelta
 
 st.set_page_config(page_title="Pagos · ARRELS", page_icon="📤", layout="wide")
 
