@@ -333,6 +333,7 @@ function navigate(page){
   document.querySelectorAll('.nav-link').forEach(a=>a.classList.toggle('active',a.dataset.page===page));
   document.getElementById('page-content').innerHTML='<div class="loader"><div class="spinner"></div> Cargando...</div>';
   if(currentChart){currentChart.destroy();currentChart=null;}
+  if(window._chart2){window._chart2.destroy();window._chart2=null;}
   if(pages[page]) pages[page]();
   else document.getElementById('page-content').innerHTML='<div class="empty">Página no encontrada</div>';
 }
@@ -853,53 +854,125 @@ pages.iva=async()=>{
 
 // ── ESCENARIOS ────────────────────────────────────────────────────────────────
 let _scenData={};
+// ── ESCENARIOS STATE ──────────────────────────────────────────────────────────
+let _scenEnabled=new Set(); // project IDs included in scenario
+const PROJ_COLORS=['#2563eb','#16a34a','#d97706','#9333ea','#dc2626','#0891b2'];
+
 pages.escenarios=async()=>{
   const res=await api.get('/api/escenarios');
   _scenData=res;
+  // default: all projects enabled
+  _scenEnabled=new Set((res.proyectos||[]).map(p=>p.id));
   renderEscenarios();
 };
+
+// Snap any date string to Monday of that week (YYYY-MM-DD)
+function toMondayISO(dateStr){
+  if(!dateStr) return '';
+  const d=new Date(dateStr+'T00:00:00');
+  const day=d.getDay(); const diff=day===0?-6:1-day;
+  d.setDate(d.getDate()+diff);
+  return d.toISOString().slice(0,10);
+}
+
 function renderEscenarios(){
   const {base=[],proyectos=[],flujos=[]}=_scenData;
-  const colors=['#2563eb','#16a34a','#d97706','#9333ea','#dc2626','#0891b2'];
-  const projList=proyectos.map((p,i)=>{
-    const col=p.color||colors[i%colors.length];
+
+  // ── Project selector sidebar ───────────────────────────────────────────────
+  const projList=proyectos.length ? proyectos.map((p,i)=>{
+    const col=p.color||PROJ_COLORS[i%PROJ_COLORS.length];
+    const checked=_scenEnabled.has(p.id)?'checked':'';
     return `<div class="escenario-proj-item">
-      <div style="display:flex;align-items:center">
+      <div style="display:flex;align-items:center;gap:10px">
+        <input type="checkbox" ${checked} onchange="toggleScen('${p.id}',this.checked)" style="width:16px;height:16px;accent-color:${col}">
         <div class="proj-dot" style="background:${col}"></div>
         <div><strong>${p.nombre}</strong><div style="font-size:11px;color:var(--gray)">${p.descripcion||''}</div></div>
       </div>
       <div style="display:flex;gap:6px">
-        <button class="btn btn-ghost" onclick="openAddFlujo('${p.id}','${p.nombre}')">+ Flujo</button>
+        <button class="btn btn-ghost" onclick="openAddFlujo('${p.id}','${p.nombre}')">+ Semana</button>
         <button class="btn btn-danger" onclick="deleteProyecto('${p.id}')">✕</button>
       </div>
     </div>`;
-  }).join('') || '<div class="empty">Sin proyectos. Crea el primero.</div>';
+  }).join('') : '<div class="empty">Sin proyectos. Crea el primero.</div>';
 
-  // Build overlaid forecast
-  const datasets=[{
-    label:'Base',data:base.map(w=>w.acumulado),
-    borderColor:'#9ca3af',backgroundColor:'transparent',borderWidth:2,pointRadius:0,
-  }];
-  proyectos.forEach((p,i)=>{
-    const col=p.color||colors[i%colors.length];
-    const projFlows=flujos.filter(f=>f.proyecto_id===p.id);
-    let acum=0;
-    const vals=base.map(w=>{
-      const pf=projFlows.filter(f=>f.fecha===w.semana);
-      const delta=pf.reduce((s,f)=>s+(f.tipo==='ingreso'?+f.importe:-+f.importe),0);
-      acum+=delta;
-      return w.acumulado+acum;
-    });
-    datasets.push({label:p.nombre,data:vals,borderColor:col,backgroundColor:'transparent',borderWidth:2,pointRadius:0,borderDash:[4,2]});
+  // ── Chart data: grouped bars (Base / Proyectos / Neto total) ──────────────
+  const labels=base.map(w=>w.label);
+  const baseNeto=base.map(w=>w.neto);
+
+  // Delta from enabled projects per week
+  const projDelta=base.map(w=>{
+    return proyectos
+      .filter(p=>_scenEnabled.has(p.id))
+      .reduce((sum,p)=>{
+        const wf=flujos.filter(f=>f.proyecto_id===p.id && f.semana===w.semana);
+        return sum + wf.reduce((s,f)=>s+(+f.ingresos||0)-(+f.gastos||0),0);
+      },0);
   });
+  const totalNeto=base.map((w,i)=>w.neto+projDelta[i]);
+
+  // Accumulated lines
+  let acumBase=0, acumTotal=0;
+  const acumBaseData=base.map(w=>{acumBase+=w.neto; return acumBase;});
+  const acumTotalData=base.map((w,i)=>{acumTotal+=totalNeto[i]; return acumTotal;});
+
+  // ── Per-project tables (2.4) ───────────────────────────────────────────────
+  const projTables=proyectos.map((p,i)=>{
+    const col=p.color||PROJ_COLORS[i%PROJ_COLORS.length];
+    const pf=flujos.filter(f=>f.proyecto_id===p.id).sort((a,b)=>a.semana<b.semana?-1:1);
+    if(!pf.length) return `<div class="card" style="padding:16px 20px;margin-bottom:16px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+        <div class="proj-dot" style="background:${col}"></div>
+        <strong>${p.nombre}</strong>
+      </div>
+      <div class="empty" style="padding:12px 0">Sin semanas registradas</div>
+    </div>`;
+    const totalIng=pf.reduce((s,r)=>s+(+r.ingresos||0),0);
+    const totalGasto=pf.reduce((s,r)=>s+(+r.gastos||0),0);
+    const totalNeto=totalIng-totalGasto;
+    const rows=pf.map(r=>{
+      const neto=(+r.ingresos||0)-(+r.gastos||0);
+      return `<tr>
+        <td>${dateLabel(r.semana)}</td>
+        <td class="td-num td-amt-pos">${fmt(+r.ingresos||0)}</td>
+        <td class="td-num td-amt-neg">${fmt(+r.gastos||0)}</td>
+        <td class="td-num ${neto>=0?'td-amt-pos':'td-amt-neg'}">${fmt(neto)}</td>
+        <td><button class="btn btn-danger" onclick="deleteFlujo('${r.id}')">✕</button></td>
+      </tr>`;}).join('');
+    return `<div class="card" style="padding:16px 20px;margin-bottom:16px">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+        <div style="display:flex;align-items:center;gap:8px">
+          <div class="proj-dot" style="background:${col}"></div>
+          <strong>${p.nombre}</strong>
+        </div>
+        <div style="display:flex;gap:16px;font-size:12px">
+          <span>Ingresos: <strong class="td-amt-pos">${fmt(totalIng)}</strong></span>
+          <span>Gastos: <strong class="td-amt-neg">${fmt(totalGasto)}</strong></span>
+          <span>Neto: <strong class="${totalNeto>=0?'td-amt-pos':'td-amt-neg'}">${fmt(totalNeto)}</strong></span>
+        </div>
+      </div>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Semana</th><th class="td-num">Ingresos</th><th class="td-num">Gastos</th><th class="td-num">Neto</th><th></th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+    </div>`;
+  }).join('');
 
   document.getElementById('page-content').innerHTML=`
     <div class="page-top"><h1 class="page-title">Escenarios</h1></div>
+
     <div class="card chart-card" style="margin-bottom:20px">
-      <div class="section-title">Posición acumulada — Base vs Proyectos</div>
-      <div style="height:260px"><canvas id="chart-esc"></canvas></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+        <div class="section-title" style="margin-bottom:0">Neto semanal — Base vs Proyectos</div>
+      </div>
+      <div style="height:280px"><canvas id="chart-esc-bars"></canvas></div>
     </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px">
+
+    <div class="card chart-card" style="margin-bottom:24px">
+      <div class="section-title" style="margin-bottom:4px">Posición acumulada — Base vs con Proyectos</div>
+      <div style="height:200px"><canvas id="chart-esc-acum"></canvas></div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1.6fr;gap:20px;margin-bottom:24px">
       <div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
           <div class="section-title" style="margin-bottom:0">Proyectos especiales</div>
@@ -908,65 +981,137 @@ function renderEscenarios(){
         <div class="escenario-proj-list">${projList}</div>
       </div>
       <div>
-        <div class="section-title">Flujos de los proyectos</div>
-        ${renderFlujosList()}
+        <div class="section-title">Resumen por proyecto (semanas activas)</div>
+        ${renderProyectosResumen()}
       </div>
-    </div>`;
+    </div>
 
+    <div class="section-title" style="margin-bottom:12px">Detalle por proyecto especial</div>
+    ${projTables||'<div class="empty">Crea un proyecto para ver su detalle</div>'}
+  `;
+
+  // ── Draw grouped bar chart ─────────────────────────────────────────────────
   if(base.length){
-    const ctx=document.getElementById('chart-esc').getContext('2d');
-    if(currentChart) currentChart.destroy();
-    currentChart=new Chart(ctx,{type:'line',
-      data:{labels:base.map(w=>w.label),datasets},
+    const ctx1=document.getElementById('chart-esc-bars').getContext('2d');
+    if(currentChart){currentChart.destroy();currentChart=null;}
+    currentChart=new Chart(ctx1,{
+      type:'bar',
+      data:{labels,datasets:[
+        {label:'Base Neto',data:baseNeto,backgroundColor:'#cbd5e1',borderRadius:3,order:2},
+        {label:'Proyectos Impacto',data:projDelta,backgroundColor:projDelta.map(v=>v>=0?'rgba(37,99,235,0.7)':'rgba(220,38,38,0.7)'),borderRadius:3,order:2},
+        {label:'Neto Total',data:totalNeto,type:'line',borderColor:'#1a2744',backgroundColor:'transparent',borderWidth:2.5,pointRadius:0,order:1},
+      ]},
       options:{responsive:true,maintainAspectRatio:false,
-        plugins:{legend:{position:'bottom',labels:{boxWidth:12,font:{size:11}}},tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(c.raw)}}},
-        scales:{y:{ticks:{callback:v=>fmt(v)},grid:{color:'#f3f4f6'}},x:{grid:{display:false}}}}});
+        plugins:{legend:{position:'bottom',labels:{boxWidth:12,font:{size:11}}},
+          tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(c.raw)}}},
+        scales:{y:{ticks:{callback:v=>fmt(v)},grid:{color:'#f3f4f6'}},x:{grid:{display:false}}}}
+    });
+
+    const ctx2=document.getElementById('chart-esc-acum').getContext('2d');
+    let chart2=new Chart(ctx2,{
+      type:'line',
+      data:{labels,datasets:[
+        {label:'Base acumulado',data:acumBaseData,borderColor:'#9ca3af',backgroundColor:'rgba(156,163,175,0.08)',fill:true,borderWidth:2,pointRadius:0},
+        {label:'Con proyectos',data:acumTotalData,borderColor:'#2563eb',backgroundColor:'rgba(37,99,235,0.08)',fill:true,borderWidth:2.5,pointRadius:0},
+      ]},
+      options:{responsive:true,maintainAspectRatio:false,
+        plugins:{legend:{position:'bottom',labels:{boxWidth:12,font:{size:11}}},
+          tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(c.raw)}}},
+        scales:{y:{ticks:{callback:v=>fmt(v)},grid:{color:'#f3f4f6'}},x:{grid:{display:false}}}}
+    });
+    // store chart2 for cleanup on next nav
+    window._chart2=chart2;
   }
 }
-function renderFlujosList(){
+
+function renderProyectosResumen(){
   const {proyectos=[],flujos=[]}=_scenData;
-  if(!flujos.length) return '<div class="empty">Sin flujos registrados</div>';
-  const rows=flujos.map(f=>{
-    const p=proyectos.find(p=>p.id===f.proyecto_id)||{};
-    return `<tr><td>${p.nombre||'—'}</td><td>${dateLabel(f.fecha)}</td><td>${f.concepto||'—'}</td>
-      <td class="td-num ${f.tipo==='ingreso'?'td-amt-pos':'td-amt-neg'}">${f.tipo==='ingreso'?'+':'-'}${fmt(f.importe)}</td>
-      <td><button class="btn btn-danger" onclick="deleteFlujo('${f.id}')">✕</button></td></tr>`;
+  if(!proyectos.length) return '<div class="empty">Sin proyectos</div>';
+  const rows=proyectos.map((p,i)=>{
+    const col=p.color||PROJ_COLORS[i%PROJ_COLORS.length];
+    const pf=flujos.filter(f=>f.proyecto_id===p.id);
+    const ing=pf.reduce((s,r)=>s+(+r.ingresos||0),0);
+    const gas=pf.reduce((s,r)=>s+(+r.gastos||0),0);
+    const net=ing-gas;
+    const ena=_scenEnabled.has(p.id);
+    return `<tr>
+      <td><span class="proj-dot" style="background:${col};display:inline-block"></span> ${p.nombre}</td>
+      <td class="td-num td-amt-pos">${fmt(ing)}</td>
+      <td class="td-num td-amt-neg">${fmt(gas)}</td>
+      <td class="td-num ${net>=0?'td-amt-pos':'td-amt-neg'}">${fmt(net)}</td>
+      <td style="color:${ena?'#16a34a':'#9ca3af'};font-size:11px">${ena?'✓ Incluido':'— Excluido'}</td>
+    </tr>`;
   }).join('');
-  return `<div class="tbl-wrap"><table><thead><tr><th>Proyecto</th><th>Fecha</th><th>Concepto</th><th class="td-num">Importe</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="tbl-wrap"><table>
+    <thead><tr><th>Proyecto</th><th class="td-num">Ingresos</th><th class="td-num">Gastos</th><th class="td-num">Neto</th><th>Estado</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table></div>`;
 }
+
+function toggleScen(projId, enabled){
+  if(enabled) _scenEnabled.add(projId); else _scenEnabled.delete(projId);
+  if(window._chart2){window._chart2.destroy();window._chart2=null;}
+  renderEscenarios();
+}
+
 function openAddProyecto(){
   openModal('Nuevo proyecto',`<form onsubmit="submitProyecto(event)">
     <div class="form-row single"><div class="form-group"><label class="form-label">Nombre *</label><input class="form-input" name="nombre" required></div></div>
     <div class="form-row single"><div class="form-group"><label class="form-label">Descripción</label><input class="form-input" name="descripcion"></div></div>
-    <div class="form-row"><div class="form-group"><label class="form-label">Color</label><input class="form-input" type="color" name="color" value="#2563eb" style="height:38px;padding:2px"></div>
-    <div class="form-group"><label class="form-label">Activo</label><select class="form-input" name="activo"><option>Sí</option><option>No</option></select></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Color</label><input class="form-input" type="color" name="color" value="#2563eb" style="height:38px;padding:2px"></div></div>
     <div class="form-actions"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Guardar</button></div>
   </form>`);
 }
 async function submitProyecto(e){
   e.preventDefault();
   const fd=new FormData(e.target); const row=Object.fromEntries(fd);
+  row.activo='Sí';
   const res=await api.post('/api/escenarios/proyecto',row);
-  _scenData.proyectos=res.data; closeModal(); renderEscenarios();
+  _scenData.proyectos=res.data;
+  _scenEnabled.add(res.data[res.data.length-1]?.id);
+  closeModal(); renderEscenarios();
 }
-async function deleteProyecto(id){ if(!confirm('¿Eliminar proyecto y sus flujos?')) return; await api.del('/api/escenarios/proyecto/'+id); _scenData.proyectos=_scenData.proyectos.filter(p=>p.id!=id); renderEscenarios(); }
+async function deleteProyecto(id){
+  if(!confirm('¿Eliminar proyecto y sus flujos?')) return;
+  await api.del('/api/escenarios/proyecto/'+id);
+  _scenData.proyectos=_scenData.proyectos.filter(p=>p.id!=id);
+  _scenData.flujos=_scenData.flujos.filter(f=>f.proyecto_id!=id);
+  _scenEnabled.delete(id);
+  renderEscenarios();
+}
 function openAddFlujo(projId,projName){
-  openModal(`Nuevo flujo — ${projName}`,`<form onsubmit="submitFlujo(event)">
+  // Default semana = this monday
+  const today=new Date(); const day=today.getDay(); const diff=day===0?-6:1-day;
+  today.setDate(today.getDate()+diff);
+  const defSemana=today.toISOString().slice(0,10);
+  openModal(`Nueva semana — ${projName}`,`<form onsubmit="submitFlujo(event)">
     <input type="hidden" name="proyecto_id" value="${projId}">
-    <div class="form-row single"><div class="form-group"><label class="form-label">Concepto *</label><input class="form-input" name="concepto" required></div></div>
-    <div class="form-row"><div class="form-group"><label class="form-label">Fecha</label><input class="form-input" type="date" name="fecha"></div>
-    <div class="form-group"><label class="form-label">Tipo</label><select class="form-input" name="tipo"><option value="ingreso">Ingreso</option><option value="pago">Pago</option></select></div></div>
-    <div class="form-row single"><div class="form-group"><label class="form-label">Importe</label><input class="form-input" type="number" step="0.01" name="importe" value="0"></div></div>
+    <div class="form-row single"><div class="form-group">
+      <label class="form-label">Semana (cualquier día de esa semana)</label>
+      <input class="form-input" type="date" name="semana" value="${defSemana}" required>
+    </div></div>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Ingresos €</label><input class="form-input" type="number" step="0.01" name="ingresos" value="0"></div>
+      <div class="form-group"><label class="form-label">Gastos €</label><input class="form-input" type="number" step="0.01" name="gastos" value="0"></div>
+    </div>
+    <div style="background:#f8fafc;padding:10px 12px;border-radius:6px;font-size:12px;color:var(--gray);margin-bottom:12px">
+      Neto = Ingresos − Gastos (se calcula automáticamente)
+    </div>
     <div class="form-actions"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Guardar</button></div>
   </form>`);
 }
 async function submitFlujo(e){
   e.preventDefault();
   const fd=new FormData(e.target); const row=Object.fromEntries(fd);
+  row.semana=toMondayISO(row.semana); // snap to Monday
   const res=await api.post('/api/escenarios/flujo',row);
   _scenData.flujos=res.data; closeModal(); renderEscenarios();
 }
-async function deleteFlujo(id){ await api.del('/api/escenarios/flujo/'+id); _scenData.flujos=_scenData.flujos.filter(f=>f.id!=id); renderEscenarios(); }
+async function deleteFlujo(id){
+  await api.del('/api/escenarios/flujo/'+id);
+  _scenData.flujos=_scenData.flujos.filter(f=>f.id!=id);
+  renderEscenarios();
+}
 
 // ── IMPORTAR EXTRACTO BANCARIO ────────────────────────────────────────────────
 let _extractoRows = [];

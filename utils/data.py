@@ -143,8 +143,8 @@ PROJ_COLS = {
     "color": "object", "activo": "object",
 }
 FLOW_COLS = {
-    "id": "object", "proyecto_id": "object", "fecha": "object",
-    "concepto": "object", "importe": "float64", "tipo": "object",
+    "id": "object", "proyecto_id": "object", "semana": "object",
+    "ingresos": "float64", "gastos": "float64",
 }
 
 # ── PUBLIC API ────────────────────────────────────────────────────────────────
