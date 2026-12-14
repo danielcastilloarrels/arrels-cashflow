@@ -138,6 +138,11 @@ def _invalidate():
     load_ap.clear()
     load_conf.clear()
     load_bank.clear()
+    try:
+        load_proj.clear()
+        load_flows.clear()
+    except Exception:
+        pass
 
 def save_ar(df):    _save("receivables", df); _invalidate()
 def save_ap(df):    _save("payables",    df); _invalidate()
@@ -183,6 +188,35 @@ def _parse_date(val) -> date | None:
     if pd.isna(val) or val == "" or val is None: return None
     try: return pd.to_datetime(val).date()
     except: return None
+
+# ── ESCENARIOS SCHEMAS ────────────────────────────────────────────────────────
+PROJ_COLS = {
+    "id": "object", "nombre": "object", "descripcion": "object",
+    "color": "object", "activo": "object",
+}
+FLOW_COLS = {
+    "id": "object", "proyecto_id": "object", "fecha": "object",
+    "concepto": "object", "importe": "float64", "tipo": "object",
+}
+
+@st.cache_data(ttl=90)
+def load_proj() -> pd.DataFrame:  return _load("proyectos", PROJ_COLS)
+@st.cache_data(ttl=90)
+def load_flows() -> pd.DataFrame: return _load("flujos",    FLOW_COLS)
+
+def save_proj(df):   _save("proyectos", df); _invalidate()
+def save_flows(df):  _save("flujos",    df); _invalidate()
+
+def add_proj_row(row: dict) -> pd.DataFrame:
+    df = load_proj(); row["id"] = _next_id(df)
+    df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
+    save_proj(df); return df
+
+def add_flow_row(row: dict) -> pd.DataFrame:
+    df = load_flows(); row["id"] = _next_id(df)
+    df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
+    save_flows(df); return df
+
 
 def compute_forecast(weeks: int = 24) -> pd.DataFrame:
     today = date.today()

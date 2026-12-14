@@ -214,6 +214,38 @@ def fmt_eur(val: float) -> str:
     return f"{sign}{abs(val):,.0f} €".replace(",", ".")
 
 
+BADGE_CSS = {
+    "Cobrado":    ("background:#eaf3de;color:#3b6d11", "Cobrado"),
+    "Pagado":     ("background:#eaf3de;color:#3b6d11", "Pagado"),
+    "Pendiente":  ("background:#faeeda;color:#854f0b", "Pendiente"),
+    "Vencido":    ("background:#fcebeb;color:#a32d2d", "Vencido"),
+    "Parcialmente cobrado": ("background:#e6f1fb;color:#185fa5", "Parcial"),
+    "Cancelado":  ("background:#f1efe8;color:#5f5e5a", "Cancelado"),
+    "Activo":     ("background:#eaf3de;color:#3b6d11", "Activo"),
+    "Vence pronto": ("background:#faeeda;color:#854f0b", "Vence pronto"),
+}
+
+def badge(estado: str) -> str:
+    css, label = BADGE_CSS.get(estado, ("background:#f1efe8;color:#5f5e5a", estado))
+    return f'<span style="display:inline-block;font-size:11px;padding:2px 8px;border-radius:4px;font-weight:500;{css}">{label}</span>'
+
+def kpi_row(items: list):
+    """Render a row of KPI metric cards. Each item: {label, value, delta?, color?}"""
+    cols = st.columns(len(items))
+    for col, item in zip(cols, items):
+        with col:
+            delta = item.get("delta")
+            st.metric(item["label"], item["value"], delta=delta)
+
+def alert_card(title: str, num: str, amount: str, color: str) -> str:
+    colors = {"danger": "#e24b4a", "warning": "#f2a600", "info": "#257de0"}
+    c = colors.get(color, "#888")
+    return f"""<div style="background:white;border:0.5px solid #e0e0e0;border-left:3px solid {c};border-radius:0 10px 10px 0;padding:14px 16px;cursor:pointer;">
+<div style="font-size:24px;font-weight:500;color:#1a1a1a">{num}</div>
+<div style="font-size:11px;color:#888;margin-top:2px">{title}</div>
+<div style="font-size:13px;font-weight:500;margin-top:6px;color:{c}">{amount}</div>
+</div>"""
+
 def sidebar_logo():
     st.sidebar.markdown(f"""
     <div style="text-align:center; padding: 1.5rem 0 1rem;">
