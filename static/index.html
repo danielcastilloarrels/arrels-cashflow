@@ -957,12 +957,27 @@ function renderEscenarios(){
     </div>`;
   }).join('');
 
+  // ── Toggle chips (built before innerHTML) ─────────────────────────────────
+  const toggleChips = proyectos.length ? proyectos.map((p,i)=>{
+    const col=p.color||PROJ_COLORS[i%PROJ_COLORS.length];
+    const ena=_scenEnabled.has(p.id);
+    return `<button onclick="toggleScen('${p.id}',${!ena})" style="
+      display:inline-flex;align-items:center;gap:5px;padding:5px 14px;border-radius:20px;
+      border:2px solid ${col};background:${ena?col:'transparent'};
+      color:${ena?'#fff':col};font-size:12px;font-weight:600;cursor:pointer;
+      transition:background 0.15s,color 0.15s;white-space:nowrap">
+      <span style="width:7px;height:7px;border-radius:50%;background:${ena?'rgba(255,255,255,0.7)':col};display:inline-block"></span>
+      ${p.nombre}
+    </button>`;
+  }).join('') : '<span style="font-size:12px;color:var(--gray)">Sin proyectos</span>';
+
   document.getElementById('page-content').innerHTML=`
     <div class="page-top"><h1 class="page-title">Escenarios</h1></div>
 
     <div class="card chart-card" style="margin-bottom:20px">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px">
         <div class="section-title" style="margin-bottom:0">Neto semanal — Base vs Proyectos</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:65%">${toggleChips}</div>
       </div>
       <div style="height:280px"><canvas id="chart-esc-bars"></canvas></div>
     </div>
@@ -976,7 +991,11 @@ function renderEscenarios(){
       <div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
           <div class="section-title" style="margin-bottom:0">Proyectos especiales</div>
-          <button class="btn btn-primary" onclick="openAddProyecto()">+ Proyecto</button>
+          <div style="display:flex;gap:6px">
+            <button class="btn btn-ghost" onclick="downloadPlantillaProyecto()" title="Descargar plantilla Excel">📄 Plantilla</button>
+            <button class="btn btn-ghost" onclick="openImportProyecto()">📥 Importar XLS</button>
+            <button class="btn btn-primary" onclick="openAddProyecto()">+ Proyecto</button>
+          </div>
         </div>
         <div class="escenario-proj-list">${projList}</div>
       </div>
@@ -1110,6 +1129,147 @@ async function submitFlujo(e){
 async function deleteFlujo(id){
   await api.del('/api/escenarios/flujo/'+id);
   _scenData.flujos=_scenData.flujos.filter(f=>f.id!=id);
+  renderEscenarios();
+}
+
+// ── IMPORTAR PROYECTO DESDE EXCEL ────────────────────────────────────────────
+function downloadPlantillaProyecto(){
+  // Generate next 12 Mondays as column headers
+  const today=new Date(); const day=today.getDay(); const diff=day===0?-6:1-day;
+  today.setDate(today.getDate()+diff);
+  const headers=[''];
+  for(let i=0;i<12;i++){
+    const d=new Date(today); d.setDate(d.getDate()+i*7);
+    headers.push(d.toISOString().slice(0,10));
+  }
+  const wsData=[
+    headers,
+    ['Ingresos',...Array(12).fill(0)],
+    ['Gastos',...Array(12).fill(0)],
+    ['Neto (auto)',...Array(12).fill(0)],
+  ];
+  const wb=XLSX.utils.book_new();
+  const ws=XLSX.utils.aoa_to_sheet(wsData);
+  // Wider first column
+  ws['!cols']=[{wch:14},...Array(12).fill({wch:12})];
+  XLSX.utils.book_append_sheet(wb,ws,'Proyecto');
+  XLSX.writeFile(wb,'plantilla_proyecto_especial.xlsx');
+}
+
+function parseExcelWeekDate(val){
+  if(val===''||val===null||val===undefined) return null;
+  // Excel serial date (number)
+  if(typeof val==='number'){
+    // Convert Excel serial to JS date (Excel epoch 1900-01-01, but has leap-year bug → offset 25569 for unix epoch)
+    const d=new Date(Math.round((val-25569)*86400*1000));
+    return toMondayISO(d.toISOString().slice(0,10));
+  }
+  const str=String(val).trim();
+  if(!str) return null;
+  // Try ISO / common formats
+  const d=new Date(str);
+  if(!isNaN(d.getTime())) return toMondayISO(d.toISOString().slice(0,10));
+  return null;
+}
+
+function openImportProyecto(){
+  openModal('Importar proyecto desde Excel',`
+    <div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;padding:12px 14px;margin-bottom:16px;font-size:12px;line-height:1.6">
+      <strong>Formato del Excel esperado:</strong><br>
+      • Fila 1: cabeceras — 1ª celda vacía, luego fechas de semana (lunes de cada semana)<br>
+      • Fila 2: <code>Ingresos</code> + valores por semana<br>
+      • Fila 3: <code>Gastos</code> + valores por semana<br>
+      • Fila 4: <code>Neto</code> (opcional, se recalcula automáticamente)<br>
+      <a href="#" onclick="downloadPlantillaProyecto();return false" style="color:#2563eb;font-weight:600">📄 Descargar plantilla</a>
+    </div>
+    <form onsubmit="submitImportProyecto(event)">
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Nombre del proyecto *</label><input class="form-input" name="nombre" required placeholder="Ej: Colección SS25"></div>
+        <div class="form-group"><label class="form-label">Color</label><input class="form-input" type="color" name="color" value="#2563eb" style="height:38px;padding:2px"></div>
+      </div>
+      <div class="form-group"><label class="form-label">Descripción</label><input class="form-input" name="descripcion" placeholder="Opcional"></div>
+      <div class="form-group" style="margin-top:8px">
+        <label class="form-label">Archivo Excel (.xlsx / .xls) *</label>
+        <input id="proj-xls-input" type="file" accept=".xlsx,.xls" class="form-input" required onchange="previewProyectoExcel(this)">
+      </div>
+      <div id="proj-xls-preview" style="margin-top:10px"></div>
+      <div class="form-actions"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Importar</button></div>
+    </form>`);
+}
+
+let _projXlsData=[]; // parsed flujos waiting to be saved
+
+function previewProyectoExcel(input){
+  const file=input.files[0]; if(!file) return;
+  const reader=new FileReader();
+  reader.onload=e=>{
+    try{
+      const wb=XLSX.read(e.target.result,{type:'array',raw:false});
+      const ws=wb.Sheets[wb.SheetNames[0]];
+      // raw:false returns formatted strings; for dates we need raw numbers too
+      const rawWb=XLSX.read(e.target.result,{type:'array',raw:true});
+      const rawWs=rawWb.Sheets[rawWb.SheetNames[0]];
+      const data=XLSX.utils.sheet_to_json(ws,{header:1,defval:''});
+      const rawData=XLSX.utils.sheet_to_json(rawWs,{header:1,defval:''});
+
+      if(data.length<2){document.getElementById('proj-xls-preview').innerHTML='<div style="color:red;font-size:12px">El archivo no tiene suficientes filas</div>';return;}
+
+      // Find rows by label
+      let ingRow=null,gasRow=null,ingRawRow=null,gasRawRow=null;
+      for(let r=0;r<data.length;r++){
+        const lbl=String(data[r][0]).toLowerCase().trim();
+        if(lbl.includes('ingreso')){ingRow=data[r];ingRawRow=rawData[r];}
+        if(lbl.includes('gasto')){gasRow=data[r];gasRawRow=rawData[r];}
+      }
+      if(!ingRow&&!gasRow){document.getElementById('proj-xls-preview').innerHTML='<div style="color:red;font-size:12px">No se encontraron filas "Ingresos" o "Gastos"</div>';return;}
+
+      // Parse header dates using raw sheet (more reliable for serial dates)
+      const headerRaw=rawData[0]||[];
+      _projXlsData=[];
+      let previewRows='';
+      for(let c=1;c<headerRaw.length;c++){
+        const semana=parseExcelWeekDate(headerRaw[c]);
+        if(!semana) continue;
+        const ing=parseFloat(ingRawRow?.[c])||0;
+        const gas=parseFloat(gasRawRow?.[c])||0;
+        if(ing===0&&gas===0) continue;
+        const neto=ing-gas;
+        _projXlsData.push({semana,ingresos:ing,gastos:gas});
+        previewRows+=`<tr><td>${dateLabel(semana)}</td><td class="td-num td-amt-pos">${fmt(ing)}</td><td class="td-num td-amt-neg">${fmt(gas)}</td><td class="td-num ${neto>=0?'td-amt-pos':'td-amt-neg'}">${fmt(neto)}</td></tr>`;
+      }
+
+      const preview=`<div style="font-size:12px;margin-bottom:4px;color:var(--gray)">${_projXlsData.length} semanas detectadas:</div>
+        <div class="tbl-wrap" style="max-height:180px;overflow-y:auto"><table>
+          <thead><tr><th>Semana</th><th class="td-num">Ingresos</th><th class="td-num">Gastos</th><th class="td-num">Neto</th></tr></thead>
+          <tbody>${previewRows||'<tr><td colspan="4" style="text-align:center;color:var(--gray)">Sin datos</td></tr>'}</tbody>
+        </table></div>`;
+      document.getElementById('proj-xls-preview').innerHTML=preview;
+    }catch(err){
+      document.getElementById('proj-xls-preview').innerHTML=`<div style="color:red;font-size:12px">Error leyendo el archivo: ${err.message}</div>`;
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+async function submitImportProyecto(e){
+  e.preventDefault();
+  if(!_projXlsData.length){alert('No hay semanas válidas para importar');return;}
+  const fd=new FormData(e.target);
+  const row={nombre:fd.get('nombre'),descripcion:fd.get('descripcion')||'',color:fd.get('color'),activo:'Sí'};
+
+  // 1. Create project
+  const res=await api.post('/api/escenarios/proyecto',row);
+  _scenData.proyectos=res.data;
+  const newProj=res.data[res.data.length-1];
+  _scenEnabled.add(newProj.id);
+
+  // 2. Create all flujos
+  for(const f of _projXlsData){
+    const fr=await api.post('/api/escenarios/flujo',{proyecto_id:newProj.id,semana:f.semana,ingresos:f.ingresos,gastos:f.gastos});
+    _scenData.flujos=fr.data;
+  }
+
+  closeModal();
   renderEscenarios();
 }
 
