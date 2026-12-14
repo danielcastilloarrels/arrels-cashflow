@@ -410,11 +410,14 @@ pages.dashboard=async()=>{
     </div>
     ${alertSection}
     <div class="card chart-card" style="margin-bottom:16px">
-      <div class="section-title">Neto semanal (entradas – salidas)</div>
-      <div style="display:flex;gap:16px;font-size:11px;color:var(--gray);margin-bottom:12px">
-        <span>🟩 Semana positiva</span><span>🟥 Semana negativa</span>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+        <div class="section-title" style="margin-bottom:0">Neto semanal (entradas – salidas)</div>
+        <div style="display:flex;gap:16px;font-size:11px;color:var(--gray)">
+          <span>🟩 Semana positiva &nbsp;🟥 Semana negativa</span>
+          <span style="color:#2563eb;font-weight:600">— Acumulado (eje dcha.)</span>
+        </div>
       </div>
-      <div class="chart-wrap"><canvas id="chart-neto"></canvas></div>
+      <div style="height:220px"><canvas id="chart-neto"></canvas></div>
     </div>
     <div class="card" style="padding:16px 20px;margin-bottom:20px">
       <div class="section-title">Posición de caja por semana · saldo bancos + neto acumulado</div>
@@ -433,22 +436,48 @@ pages.dashboard=async()=>{
 
   document.getElementById('page-content').innerHTML=html;
 
-  // Chart: Neto semanal
+  // Chart: Neto semanal + Acumulado
   const netoCtx=document.getElementById('chart-neto').getContext('2d');
   if(currentChart) currentChart.destroy();
+  let acum=0;
+  const acumData=fc.map(w=>{acum+=w.neto;return acum;});
   currentChart=new Chart(netoCtx,{
     type:'bar',
     data:{
       labels:fc.map(w=>w.label),
-      datasets:[{
-        label:'Neto semanal',
-        data:fc.map(w=>w.neto),
-        backgroundColor:fc.map(w=>w.neto>=0?'rgba(22,163,74,.75)':'rgba(220,38,38,.75)'),
-        borderRadius:4,borderSkipped:false,
-      }]
+      datasets:[
+        {
+          label:'Neto semanal',
+          data:fc.map(w=>w.neto),
+          backgroundColor:fc.map(w=>w.neto>=0?'rgba(22,163,74,.75)':'rgba(220,38,38,.75)'),
+          borderRadius:4,borderSkipped:false,
+          yAxisID:'y',order:2,
+        },
+        {
+          label:'Acumulado',
+          type:'line',
+          data:acumData,
+          borderColor:'#2563eb',
+          backgroundColor:'rgba(37,99,235,0.07)',
+          fill:true,
+          borderWidth:2.5,pointRadius:0,
+          yAxisID:'y2',order:1,
+        }
+      ]
     },
-    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
-      scales:{y:{ticks:{callback:v=>fmt(v)},grid:{color:'#f3f4f6'}},x:{grid:{display:false}}}}
+    options:{
+      responsive:true,maintainAspectRatio:false,
+      interaction:{mode:'index',intersect:false},
+      plugins:{
+        legend:{display:false},
+        tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(c.raw)}}
+      },
+      scales:{
+        y:{position:'left',ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
+        y2:{position:'right',ticks:{callback:v=>fmt(v),font:{size:10}},grid:{drawOnChartArea:false}},
+        x:{grid:{display:false},ticks:{font:{size:10}}}
+      }
+    }
   });
 
   // Chart: Cobros
