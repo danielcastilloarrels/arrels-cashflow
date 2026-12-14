@@ -1,17 +1,21 @@
 """
 Data layer — Google Sheets como base de datos permanente.
-Lee credenciales desde Streamlit Secrets (cloud) o credentials.json (local).
+Lee credenciales desde variable de entorno GCP_CREDENTIALS (JSON string)
+o desde credentials.json en la raíz del proyecto (desarrollo local).
 """
 from __future__ import annotations
 
 import json
+import os
 import time
-import streamlit as st
-import pandas as pd
-import gspread
-from google.oauth2.service_account import Credentials
 from datetime import date, timedelta
 from pathlib import Path
+
+import gspread
+import pandas as pd
+from cachetools import TTLCache, cached
+from cachetools.keys import hashkey
+from google.oauth2.service_account import Credentials
 
 # ── CONFIG ────────────────────────────────────────────────────────────────────
 SPREADSHEET_ID = "1FvOyOT2xEh_gnQohj6svbchEqnIbvmUDJX6dyxgRkfo"
@@ -34,20 +38,21 @@ AP_AUTORIZACION = ["Sí", "No"]
 CONF_ESTADOS   = ["Pendiente", "Pagado"]
 
 # ── GOOGLE SHEETS CLIENT ──────────────────────────────────────────────────────
-@st.cache_resource
-def get_client():
-    """Autentica con Google Sheets. Usa secrets en cloud, credentials.json en local."""
-    try:
-        # Streamlit Cloud: lee de st.secrets
-        creds_dict = dict(st.secrets["gcp_service_account"])
+_client_cache: dict = {}
+
+def get_client() -> gspread.Client:
+    """Autentica con Google Sheets. Singleton con reconexión automática."""
+    if "client" not in _client_cache:
+        creds_json = os.environ.get("GCP_CREDENTIALS")
+        if creds_json:
+            creds_dict = json.loads(creds_json)
+        else:
+            creds_file = Path(__file__).parent.parent / "credentials.json"
+            with open(creds_file) as f:
+                creds_dict = json.load(f)
         creds = Credentials.from_service_account_info(creds_dict, scopes=SCOPES)
-    except Exception:
-        # Local: lee de credentials.json en la raíz del proyecto
-        creds_file = Path(__file__).parent.parent / "credentials.json"
-        with open(creds_file) as f:
-            creds_dict = json.load(f)
-        creds = Credentials.from_service_account_info(creds_dict, scopes=SCOPES)
-    return gspread.authorize(creds)
+        _client_cache["client"] = gspread.authorize(creds)
+    return _client_cache["client"]
 
 def _get_worksheet(name: str) -> gspread.Worksheet:
     """Devuelve la pestaña con ese nombre, creándola si no existe."""
@@ -71,27 +76,39 @@ def _retry(fn, retries: int = 4, base_wait: float = 5.0):
             else:
                 raise
 
+# ── CACHE (TTL 90s) ───────────────────────────────────────────────────────────
+_cache: TTLCache = TTLCache(maxsize=20, ttl=90)
+
+def _cache_key(sheet_name: str) -> str:
+    return sheet_name
+
 def _load(sheet_name: str, cols: dict) -> pd.DataFrame:
+    key = _cache_key(sheet_name)
+    if key in _cache:
+        return _cache[key]
     ws   = _get_worksheet(sheet_name)
-    data = _retry(lambda: ws.get_all_records(
-        expected_headers=list(cols.keys()), default_blank=""
-    ))
+    data = _retry(lambda: ws.get_all_records(default_blank=""))
     if not data:
-        return pd.DataFrame({c: pd.Series(dtype=("float64" if t == "float64" else "object"))
-                             for c, t in cols.items()})
-    df = pd.DataFrame(data)
-    for col in cols:
-        if col not in df.columns:
-            df[col] = ""
-    for col, dtype in cols.items():
-        if dtype == "float64":
-            df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
-    return df[list(cols.keys())]
+        df = pd.DataFrame({c: pd.Series(dtype=("float64" if t == "float64" else "object"))
+                           for c, t in cols.items()})
+    else:
+        df = pd.DataFrame(data)
+        for col in cols:
+            if col not in df.columns:
+                df[col] = ""
+        for col, dtype in cols.items():
+            if dtype == "float64":
+                df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
+        df = df[list(cols.keys())]
+    _cache[key] = df
+    return df
 
 def _save(sheet_name: str, df: pd.DataFrame):
     ws   = _get_worksheet(sheet_name)
     rows = [df.columns.tolist()] + (df.fillna("").astype(str).values.tolist() if not df.empty else [])
     _retry(lambda: (ws.clear(), ws.update(rows)))
+    # Invalida cache
+    _cache.pop(_cache_key(sheet_name), None)
 
 # ── SCHEMAS ───────────────────────────────────────────────────────────────────
 AR_COLS = {
@@ -121,43 +138,34 @@ BANK_COLS = {
 }
 BANK_CUENTAS = ["Sabadell", "Bankinter 1", "Bankinter 2"]
 
+PROJ_COLS = {
+    "id": "object", "nombre": "object", "descripcion": "object",
+    "color": "object", "activo": "object",
+}
+FLOW_COLS = {
+    "id": "object", "proyecto_id": "object", "fecha": "object",
+    "concepto": "object", "importe": "float64", "tipo": "object",
+}
+
 # ── PUBLIC API ────────────────────────────────────────────────────────────────
-# Cache de lectura: 90 segundos. Se invalida al guardar.
-@st.cache_data(ttl=90)
-def load_ar() -> pd.DataFrame:    return _load("receivables", AR_COLS)
-@st.cache_data(ttl=90)
-def load_ap() -> pd.DataFrame:    return _load("payables",    AP_COLS)
-@st.cache_data(ttl=90)
-def load_conf() -> pd.DataFrame:  return _load("confirming",  CONF_COLS)
-@st.cache_data(ttl=90)
-def load_bank() -> pd.DataFrame:  return _load("bancos",      BANK_COLS)
+def load_ar()    -> pd.DataFrame: return _load("receivables", AR_COLS)
+def load_ap()    -> pd.DataFrame: return _load("payables",    AP_COLS)
+def load_conf()  -> pd.DataFrame: return _load("confirming",  CONF_COLS)
+def load_bank()  -> pd.DataFrame: return _load("bancos",      BANK_COLS)
+def load_proj()  -> pd.DataFrame: return _load("proyectos",   PROJ_COLS)
+def load_flows() -> pd.DataFrame: return _load("flujos",      FLOW_COLS)
 
-def _invalidate():
-    """Limpia la caché de lectura tras cualquier escritura."""
-    load_ar.clear()
-    load_ap.clear()
-    load_conf.clear()
-    load_bank.clear()
-    try:
-        load_proj.clear()
-        load_flows.clear()
-    except Exception:
-        pass
-
-def save_ar(df):    _save("receivables", df); _invalidate()
-def save_ap(df):    _save("payables",    df); _invalidate()
-def save_conf(df):  _save("confirming",  df); _invalidate()
-def save_bank(df):  _save("bancos",      df); _invalidate()
+def save_ar(df):    _save("receivables", df)
+def save_ap(df):    _save("payables",    df)
+def save_conf(df):  _save("confirming",  df)
+def save_bank(df):  _save("bancos",      df)
+def save_proj(df):  _save("proyectos",   df)
+def save_flows(df): _save("flujos",      df)
 
 def _next_id(df: pd.DataFrame) -> str:
     if df.empty: return "1"
     ids = pd.to_numeric(df["id"], errors="coerce").dropna()
     return str(int(ids.max()) + 1) if not ids.empty else "1"
-
-def add_bank_row(row: dict) -> pd.DataFrame:
-    df = load_bank(); row["id"] = _next_id(df)
-    df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
-    save_bank(df); return df
 
 def add_ar_row(row: dict) -> pd.DataFrame:
     df = load_ar(); row["id"] = _next_id(df)
@@ -174,6 +182,21 @@ def add_conf_row(row: dict) -> pd.DataFrame:
     df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
     save_conf(df); return df
 
+def add_bank_row(row: dict) -> pd.DataFrame:
+    df = load_bank(); row["id"] = _next_id(df)
+    df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
+    save_bank(df); return df
+
+def add_proj_row(row: dict) -> pd.DataFrame:
+    df = load_proj(); row["id"] = _next_id(df)
+    df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
+    save_proj(df); return df
+
+def add_flow_row(row: dict) -> pd.DataFrame:
+    df = load_flows(); row["id"] = _next_id(df)
+    df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
+    save_flows(df); return df
+
 # ── DATE UTILS ────────────────────────────────────────────────────────────────
 def calc_fecha_vto(fecha_factura: date, dias_vto: str) -> date | None:
     mapping = {"Inmediato": 0, "Abono": 0, "Plan de pagos": 0}
@@ -189,35 +212,7 @@ def _parse_date(val) -> date | None:
     try: return pd.to_datetime(val).date()
     except: return None
 
-# ── ESCENARIOS SCHEMAS ────────────────────────────────────────────────────────
-PROJ_COLS = {
-    "id": "object", "nombre": "object", "descripcion": "object",
-    "color": "object", "activo": "object",
-}
-FLOW_COLS = {
-    "id": "object", "proyecto_id": "object", "fecha": "object",
-    "concepto": "object", "importe": "float64", "tipo": "object",
-}
-
-@st.cache_data(ttl=90)
-def load_proj() -> pd.DataFrame:  return _load("proyectos", PROJ_COLS)
-@st.cache_data(ttl=90)
-def load_flows() -> pd.DataFrame: return _load("flujos",    FLOW_COLS)
-
-def save_proj(df):   _save("proyectos", df); _invalidate()
-def save_flows(df):  _save("flujos",    df); _invalidate()
-
-def add_proj_row(row: dict) -> pd.DataFrame:
-    df = load_proj(); row["id"] = _next_id(df)
-    df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
-    save_proj(df); return df
-
-def add_flow_row(row: dict) -> pd.DataFrame:
-    df = load_flows(); row["id"] = _next_id(df)
-    df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
-    save_flows(df); return df
-
-
+# ── FORECAST ──────────────────────────────────────────────────────────────────
 def compute_forecast(weeks: int = 24) -> pd.DataFrame:
     today = date.today()
     ws    = today - timedelta(days=today.weekday())
@@ -231,7 +226,9 @@ def compute_forecast(weeks: int = 24) -> pd.DataFrame:
         pag  = ap_df.loc[(ap_df["estado"]=="Pendiente") & ap_df["fecha_vto"].apply(in_week), "pendiente"].sum() if not ap_df.empty else 0.0
         conf = conf_df.loc[(conf_df["estado"]=="Pendiente") & conf_df["fecha_vto"].apply(in_week), "pendiente"].sum() if not conf_df.empty else 0.0
         neto  = ing - pag - conf; acum += neto
-        rows.append({"semana": wstart, "label": f"S{wstart.isocalendar()[1]:02d}",
-                     "ingresos": ing, "pagos": -pag, "confirming": -conf,
-                     "neto": neto, "acumulado": acum})
+        rows.append({
+            "semana": wstart.isoformat(), "label": f"S{wstart.isocalendar()[1]:02d}",
+            "ingresos": round(ing, 2), "pagos": round(pag, 2), "confirming": round(conf, 2),
+            "neto": round(neto, 2), "acumulado": round(acum, 2),
+        })
     return pd.DataFrame(rows)

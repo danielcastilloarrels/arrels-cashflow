@@ -1,0 +1,920 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ARRELS · Cash Flow</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+/* ── RESET & BASE ─────────────────────────────────────────────────────────── */
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --navy:#1a2744;--navy2:#243356;--blue:#2563eb;--green:#16a34a;
+  --red:#dc2626;--amber:#d97706;--gray:#6b7280;--lgray:#f3f4f6;
+  --white:#ffffff;--border:#e5e7eb;--shadow:0 1px 3px rgba(0,0,0,.08);
+  --radius:10px;--font:'Inter',system-ui,sans-serif;
+}
+body{font-family:var(--font);background:var(--lgray);color:#111;display:flex;min-height:100vh}
+a{text-decoration:none;color:inherit}
+button{font-family:var(--font);cursor:pointer;border:none;outline:none}
+input,select,textarea{font-family:var(--font)}
+
+/* ── SIDEBAR ─────────────────────────────────────────────────────────────── */
+#sidebar{
+  width:220px;min-width:220px;background:var(--navy);color:#fff;
+  display:flex;flex-direction:column;min-height:100vh;position:fixed;top:0;left:0;bottom:0;z-index:100;
+}
+.sb-brand{padding:24px 20px 16px;border-bottom:1px solid rgba(255,255,255,.08)}
+.sb-brand-name{font-size:22px;font-weight:800;letter-spacing:.04em;line-height:1}
+.sb-brand-sub{font-size:10px;color:#8fb3d9;letter-spacing:.12em;text-transform:uppercase;margin-top:3px}
+.sb-brand-label{font-size:9px;color:rgba(255,255,255,.35);margin-top:10px;text-transform:uppercase;letter-spacing:.1em}
+
+.sb-nav{flex:1;padding:12px 0}
+.sb-nav a{
+  display:flex;align-items:center;gap:10px;padding:9px 20px;
+  font-size:13px;color:rgba(255,255,255,.65);border-radius:0;
+  transition:background .15s,color .15s;cursor:pointer;
+}
+.sb-nav a:hover{background:rgba(255,255,255,.07);color:#fff}
+.sb-nav a.active{background:rgba(255,255,255,.12);color:#fff;font-weight:600}
+.sb-nav .nav-icon{font-size:15px;width:20px;text-align:center;opacity:.7}
+.sb-nav a.active .nav-icon{opacity:1}
+
+.sb-cuentas{padding:16px 20px;border-top:1px solid rgba(255,255,255,.08)}
+.sb-cuentas-title{font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:rgba(255,255,255,.35);margin-bottom:10px}
+.sb-cuenta-row{display:flex;justify-content:space-between;align-items:center;padding:4px 0;font-size:12px}
+.sb-cuenta-name{color:rgba(255,255,255,.6)}
+.sb-cuenta-amt{font-weight:600;color:#fff}
+.sb-cuenta-amt.neg{color:#f87171}
+
+.sb-updated{padding:12px 20px;font-size:10px;color:rgba(255,255,255,.25);border-top:1px solid rgba(255,255,255,.06)}
+
+/* ── MAIN ────────────────────────────────────────────────────────────────── */
+#main{margin-left:220px;flex:1;padding:28px 32px;min-height:100vh}
+
+/* ── PAGE HEADER ─────────────────────────────────────────────────────────── */
+.page-top{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:24px}
+.page-title{font-size:26px;font-weight:700;color:#111}
+.page-badge{font-size:12px;background:#fff;border:1px solid var(--border);border-radius:6px;
+  padding:4px 10px;color:var(--gray);display:flex;align-items:center;gap:5px}
+
+/* ── CARDS ───────────────────────────────────────────────────────────────── */
+.card{background:#fff;border-radius:var(--radius);box-shadow:var(--shadow);border:1px solid var(--border)}
+
+/* KPI HERO */
+.hero-card{padding:20px 24px;margin-bottom:20px}
+.hero-label{font-size:12px;color:var(--gray);margin-bottom:6px}
+.hero-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.hero-amount{font-size:34px;font-weight:700;color:#111;letter-spacing:-.5px}
+.hero-badge{font-size:11px;font-weight:600;padding:3px 10px;border-radius:20px}
+.hero-badge.pos{background:#dcfce7;color:#15803d}
+.hero-badge.neg{background:#fee2e2;color:#b91c1c}
+.hero-badge.neu{background:#f3f4f6;color:#6b7280}
+
+/* KPI ROW */
+.kpi-row{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:20px}
+.kpi-card{padding:16px 20px;border-radius:var(--radius);background:#fff;
+  box-shadow:var(--shadow);border:1px solid var(--border)}
+.kpi-label{font-size:11px;color:var(--gray);margin-bottom:4px}
+.kpi-value{font-size:20px;font-weight:700;color:#111}
+.kpi-sub{font-size:11px;color:var(--gray);margin-top:2px}
+
+/* ALERT CARDS */
+.alert-row{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:24px}
+.alert-card{padding:16px 18px;border-radius:0 var(--radius) var(--radius) 0;
+  background:#fff;box-shadow:var(--shadow);border:1px solid var(--border);
+  border-left-width:3px}
+.alert-card.danger{border-left-color:#ef4444}
+.alert-card.warning{border-left-color:#f59e0b}
+.alert-card.info{border-left-color:#3b82f6}
+.alert-count{font-size:28px;font-weight:700;color:#111;line-height:1}
+.alert-label{font-size:11px;color:var(--gray);margin-top:3px}
+.alert-amount{font-size:13px;font-weight:600;margin-top:8px}
+.alert-card.danger .alert-amount{color:#dc2626}
+.alert-card.warning .alert-amount{color:#d97706}
+.alert-card.info .alert-amount{color:#2563eb}
+.alert-section-label{font-size:10px;text-transform:uppercase;letter-spacing:.08em;
+  color:var(--gray);margin-bottom:10px;font-weight:600}
+
+/* SECTION TITLE */
+.section-title{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;
+  color:var(--gray);margin-bottom:12px;padding-bottom:8px;border-bottom:1px solid var(--border)}
+
+/* CHART WRAPPER */
+.chart-card{padding:20px 24px;margin-bottom:20px}
+.chart-wrap{position:relative;height:200px}
+
+/* FORECAST ROW */
+.forecast-row{display:flex;gap:0;overflow-x:auto;padding:4px 0 8px;scrollbar-width:thin}
+.forecast-chip{min-width:90px;padding:10px 14px;border-right:1px solid var(--border);text-align:center;flex-shrink:0}
+.forecast-chip:last-child{border-right:none}
+.fc-label{font-size:10px;color:var(--gray);margin-bottom:4px}
+.fc-date{font-size:9px;color:#aaa;margin-bottom:6px}
+.fc-neto{font-size:13px;font-weight:700}
+.fc-neto.pos{color:var(--green)}
+.fc-neto.neg{color:var(--red)}
+.fc-acum{font-size:11px;font-weight:600;margin-top:2px;color:#374151}
+.forecast-chip.today-chip{background:#f0f9ff}
+.fc-today-label{font-size:9px;color:var(--blue);font-weight:600;margin-bottom:2px}
+
+/* IVA CHIP */
+.forecast-chip.iva-chip{background:#fefce8}
+.fc-iva-label{font-size:9px;color:#92400e;font-weight:600;margin-bottom:2px}
+
+/* ── TABS ────────────────────────────────────────────────────────────────── */
+.tabs{display:flex;gap:0;border-bottom:2px solid var(--border);margin-bottom:20px}
+.tab-btn{padding:10px 20px;font-size:13px;font-weight:500;color:var(--gray);
+  background:none;border:none;border-bottom:2px solid transparent;margin-bottom:-2px;
+  cursor:pointer;transition:color .15s}
+.tab-btn.active{color:var(--blue);border-bottom-color:var(--blue);font-weight:600}
+.tab-btn:hover{color:#374151}
+.tab-pane{display:none}
+.tab-pane.active{display:block}
+
+/* ── TABLE ───────────────────────────────────────────────────────────────── */
+.tbl-wrap{overflow-x:auto;border-radius:var(--radius);border:1px solid var(--border)}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+thead th{background:#f9fafb;padding:10px 12px;text-align:left;font-weight:600;
+  color:var(--gray);font-size:11px;text-transform:uppercase;letter-spacing:.04em;
+  border-bottom:1px solid var(--border);white-space:nowrap}
+tbody tr{border-bottom:1px solid #f3f4f6;transition:background .1s}
+tbody tr:last-child{border-bottom:none}
+tbody tr:hover{background:#f9fafb}
+tbody td{padding:9px 12px;color:#374151;vertical-align:middle}
+.td-num{text-align:right;font-variant-numeric:tabular-nums;font-weight:500}
+.td-amt-pos{color:var(--green);font-weight:600}
+.td-amt-neg{color:var(--red);font-weight:600}
+
+/* STATUS BADGE */
+.badge{display:inline-block;font-size:10.5px;padding:2px 8px;border-radius:4px;font-weight:500}
+.badge-cobrado,.badge-pagado,.badge-activo{background:#dcfce7;color:#15803d}
+.badge-pendiente{background:#fef3c7;color:#92400e}
+.badge-vencido{background:#fee2e2;color:#991b1b}
+.badge-parcial{background:#dbeafe;color:#1d4ed8}
+.badge-cancelado{background:#f3f4f6;color:#6b7280}
+
+/* TOOLBAR */
+.toolbar{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:10px;flex-wrap:wrap}
+.toolbar-left{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.btn{padding:7px 14px;border-radius:7px;font-size:12.5px;font-weight:500;cursor:pointer;border:none;transition:background .15s}
+.btn-primary{background:var(--blue);color:#fff}.btn-primary:hover{background:#1d4ed8}
+.btn-danger{background:#fee2e2;color:#991b1b}.btn-danger:hover{background:#fecaca}
+.btn-ghost{background:var(--lgray);color:#374151;border:1px solid var(--border)}.btn-ghost:hover{background:#e5e7eb}
+.search-box{padding:7px 12px;border:1px solid var(--border);border-radius:7px;font-size:12.5px;width:200px;outline:none;color:#374151}
+.search-box:focus{border-color:var(--blue);box-shadow:0 0 0 2px rgba(37,99,235,.12)}
+.filter-sel{padding:7px 10px;border:1px solid var(--border);border-radius:7px;font-size:12.5px;outline:none;color:#374151;background:#fff}
+.filter-sel:focus{border-color:var(--blue)}
+
+/* ── MODAL ───────────────────────────────────────────────────────────────── */
+.modal-overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:500;display:flex;align-items:center;justify-content:center;opacity:0;pointer-events:none;transition:opacity .2s}
+.modal-overlay.open{opacity:1;pointer-events:all}
+.modal{background:#fff;border-radius:12px;width:520px;max-width:95vw;max-height:85vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,.2)}
+.modal-head{padding:20px 24px 0;display:flex;justify-content:space-between;align-items:center}
+.modal-title{font-size:16px;font-weight:700}
+.modal-close{background:none;border:none;font-size:20px;color:var(--gray);cursor:pointer;padding:4px}
+.modal-body{padding:20px 24px 24px}
+.form-row{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
+.form-row.single{grid-template-columns:1fr}
+.form-group{display:flex;flex-direction:column;gap:4px}
+label.form-label{font-size:11.5px;font-weight:600;color:#374151}
+.form-input{padding:8px 10px;border:1px solid var(--border);border-radius:7px;font-size:13px;outline:none;color:#111}
+.form-input:focus{border-color:var(--blue);box-shadow:0 0 0 2px rgba(37,99,235,.12)}
+.form-actions{display:flex;gap:8px;justify-content:flex-end;padding-top:12px;border-top:1px solid var(--border);margin-top:4px}
+
+/* ── UTILIZATION BAR ─────────────────────────────────────────────────────── */
+.util-bar-wrap{margin-bottom:20px}
+.util-bar-label{display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px}
+.util-bar-bg{height:8px;background:#e5e7eb;border-radius:4px;overflow:hidden}
+.util-bar-fill{height:100%;border-radius:4px;transition:width .4s}
+.util-bar-fill.safe{background:var(--green)}
+.util-bar-fill.mid{background:var(--amber)}
+.util-bar-fill.high{background:var(--red)}
+
+/* ── BANCOS CARDS ────────────────────────────────────────────────────────── */
+.banco-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:24px}
+.banco-card{padding:18px 20px}
+.banco-card-name{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--gray);margin-bottom:8px}
+.banco-card-saldo{font-size:26px;font-weight:700;color:#111}
+.banco-card-saldo.neg{color:var(--red)}
+
+/* ── IVA ─────────────────────────────────────────────────────────────────── */
+.iva-hero{padding:20px 24px;margin-bottom:20px;display:flex;align-items:center;gap:24px}
+.iva-hero-label{font-size:12px;color:var(--gray);margin-bottom:4px}
+.iva-hero-amount{font-size:32px;font-weight:700}
+.iva-hero-amount.pagar{color:var(--red)}
+.iva-hero-amount.devolver{color:var(--green)}
+.iva-hero-detail{font-size:12px;color:var(--gray);margin-top:6px}
+
+/* ── ESCENARIOS ──────────────────────────────────────────────────────────── */
+.escenario-proj-list{display:flex;flex-direction:column;gap:8px;margin-bottom:20px}
+.escenario-proj-item{display:flex;align-items:center;justify-content:space-between;
+  padding:12px 16px;background:#fff;border:1px solid var(--border);border-radius:8px}
+.proj-dot{width:10px;height:10px;border-radius:50%;margin-right:10px;flex-shrink:0}
+
+/* ── LOADER ──────────────────────────────────────────────────────────────── */
+.loader{display:flex;align-items:center;justify-content:center;padding:60px;color:var(--gray);font-size:14px;gap:10px}
+.spinner{width:20px;height:20px;border:2px solid var(--border);border-top-color:var(--blue);border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* ── EMPTY ───────────────────────────────────────────────────────────────── */
+.empty{text-align:center;padding:48px;color:var(--gray);font-size:13px}
+
+/* ── SCROLLBAR ───────────────────────────────────────────────────────────── */
+::-webkit-scrollbar{width:5px;height:5px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:#d1d5db;border-radius:3px}
+</style>
+</head>
+<body>
+
+<!-- SIDEBAR -->
+<nav id="sidebar">
+  <div class="sb-brand">
+    <div class="sb-brand-name">ARRELS</div>
+    <div class="sb-brand-sub">Barcelona</div>
+    <div class="sb-brand-label">Cash Flow Semanal</div>
+  </div>
+  <div class="sb-nav">
+    <a href="#dashboard" class="nav-link active" data-page="dashboard"><span class="nav-icon">◈</span> Dashboard</a>
+    <a href="#tesoreria" class="nav-link" data-page="tesoreria"><span class="nav-icon">⇄</span> Tesorería</a>
+    <a href="#financiacion" class="nav-link" data-page="financiacion"><span class="nav-icon">≡</span> Financiación</a>
+    <a href="#bancos" class="nav-link" data-page="bancos"><span class="nav-icon">⬡</span> Bancos</a>
+    <a href="#iva" class="nav-link" data-page="iva"><span class="nav-icon">%</span> IVA</a>
+    <a href="#escenarios" class="nav-link" data-page="escenarios"><span class="nav-icon">◎</span> Escenarios</a>
+  </div>
+  <div class="sb-cuentas" id="sb-cuentas">
+    <div class="sb-cuentas-title">Cuentas</div>
+    <div class="sb-cuenta-row"><span class="sb-cuenta-name">—</span><span class="sb-cuenta-amt" style="color:rgba(255,255,255,.3)">cargando...</span></div>
+  </div>
+  <div class="sb-updated" id="sb-updated">Actualizado: —</div>
+</nav>
+
+<!-- MAIN -->
+<main id="main">
+  <div id="page-content"><div class="loader"><div class="spinner"></div> Cargando...</div></div>
+</main>
+
+<!-- MODAL -->
+<div class="modal-overlay" id="modal-overlay" onclick="closeModal(event)">
+  <div class="modal" id="modal-box">
+    <div class="modal-head">
+      <span class="modal-title" id="modal-title">Nuevo registro</span>
+      <button class="modal-close" onclick="closeModal()">✕</button>
+    </div>
+    <div class="modal-body" id="modal-body"></div>
+  </div>
+</div>
+
+<script>
+// ── UTILS ─────────────────────────────────────────────────────────────────────
+const fmt = (n, dec=0) => {
+  if(n==null||isNaN(n)) return '—';
+  const s = Math.abs(n).toLocaleString('es-ES',{minimumFractionDigits:dec,maximumFractionDigits:dec});
+  return (n<0?'-':'')+s+' €';
+};
+const fmtSign = n => {
+  if(n==null||isNaN(n)) return '—';
+  const s = Math.abs(n).toLocaleString('es-ES',{minimumFractionDigits:0,maximumFractionDigits:0});
+  return (n>=0?'+':'-')+s+' €';
+};
+const dateLabel = s => {
+  if(!s) return '';
+  const d = new Date(s+'T00:00:00');
+  return d.toLocaleDateString('es-ES',{day:'2-digit',month:'short'});
+};
+const statusBadge = s => {
+  const map = {
+    'Cobrado':'cobrado','Pagado':'pagado','Pendiente':'pendiente',
+    'Vencido':'vencido','Parcialmente cobrado':'parcial','Cancelado':'cancelado','Activo':'activo'
+  };
+  const cls = map[s]||'pendiente';
+  return `<span class="badge badge-${cls}">${s}</span>`;
+};
+const isVencido = (fechaStr, estado) => {
+  if(!fechaStr||estado==='Cobrado'||estado==='Pagado'||estado==='Cancelado') return false;
+  return new Date(fechaStr+'T00:00:00') < new Date();
+};
+
+// ── API ───────────────────────────────────────────────────────────────────────
+const api = {
+  async get(url){ const r=await fetch(url); if(!r.ok) throw new Error(r.statusText); return r.json(); },
+  async post(url,data){ const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}); return r.json(); },
+  async del(url){ const r=await fetch(url,{method:'DELETE'}); return r.json(); },
+  async put(url,data){ const r=await fetch(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}); return r.json(); },
+};
+
+// ── MODAL ─────────────────────────────────────────────────────────────────────
+function openModal(title, html){ document.getElementById('modal-title').textContent=title; document.getElementById('modal-body').innerHTML=html; document.getElementById('modal-overlay').classList.add('open'); }
+function closeModal(e){ if(e&&e.target!==document.getElementById('modal-overlay')) return; document.getElementById('modal-overlay').classList.remove('open'); }
+
+// ── ROUTER ────────────────────────────────────────────────────────────────────
+let currentChart = null;
+const pages = {};
+function navigate(page){
+  document.querySelectorAll('.nav-link').forEach(a=>a.classList.toggle('active',a.dataset.page===page));
+  document.getElementById('page-content').innerHTML='<div class="loader"><div class="spinner"></div> Cargando...</div>';
+  if(currentChart){currentChart.destroy();currentChart=null;}
+  if(pages[page]) pages[page]();
+  else document.getElementById('page-content').innerHTML='<div class="empty">Página no encontrada</div>';
+}
+window.addEventListener('hashchange',()=>navigate(location.hash.slice(1)||'dashboard'));
+window.addEventListener('load',()=>{
+  loadSidebar();
+  navigate(location.hash.slice(1)||'dashboard');
+  setInterval(loadSidebar,90000);
+});
+
+async function loadSidebar(){
+  try{
+    const d=await api.get('/api/dashboard');
+    const el=document.getElementById('sb-cuentas');
+    const cuentas=d.bank_by_cuenta||{};
+    const rows=Object.entries(cuentas).map(([name,val])=>`
+      <div class="sb-cuenta-row">
+        <span class="sb-cuenta-name">${name}</span>
+        <span class="sb-cuenta-amt${val<0?' neg':''}">${fmt(val)}</span>
+      </div>`).join('');
+    el.innerHTML=`<div class="sb-cuentas-title">Cuentas</div>${rows||'<div class="sb-cuenta-row"><span class="sb-cuenta-name" style="color:rgba(255,255,255,.4)">Sin datos</span></div>'}`;
+    document.getElementById('sb-updated').textContent='Actualizado: '+new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});
+  }catch(e){}
+}
+
+// ── DASHBOARD ─────────────────────────────────────────────────────────────────
+pages.dashboard=async()=>{
+  const d=await api.get('/api/dashboard');
+  const fc=d.forecast||[];
+  const today=new Date().toLocaleDateString('es-ES',{day:'2-digit',month:'long',year:'numeric'});
+
+  const alertSection=`
+    <div class="alert-section-label">Alertas que requieren acción</div>
+    <div class="alert-row">
+      <div class="alert-card danger">
+        <div class="alert-count">${d.alerts.cobros_vencidos.count}</div>
+        <div class="alert-label">Cobros vencidos sin cobrar</div>
+        <div class="alert-amount">${fmt(d.alerts.cobros_vencidos.amount)} pendientes</div>
+      </div>
+      <div class="alert-card warning">
+        <div class="alert-count">${d.alerts.pagos_vencidos.count}</div>
+        <div class="alert-label">Pagos vencidos sin pagar</div>
+        <div class="alert-amount">${fmt(d.alerts.pagos_vencidos.amount)} pendientes</div>
+      </div>
+      <div class="alert-card info">
+        <div class="alert-count">${d.alerts.confirming.count}</div>
+        <div class="alert-label">Confirming vence esta semana</div>
+        <div class="alert-amount">${fmt(d.alerts.confirming.amount)}</div>
+      </div>
+    </div>`;
+
+  const chips=fc.map((w,i)=>{
+    const isToday=i===0;
+    return `<div class="forecast-chip${isToday?' today-chip':''}">
+      ${isToday?'<div class="fc-today-label">Hoy</div>':''}
+      <div class="fc-label">${w.label}</div>
+      <div class="fc-date">${dateLabel(w.semana)}</div>
+      <div class="fc-neto ${w.neto>=0?'pos':'neg'}">${fmtSign(w.neto)}</div>
+      <div class="fc-acum">${fmt(w.acumulado)}</div>
+    </div>`;
+  }).join('');
+
+  const html=`
+    <div class="page-top">
+      <h1 class="page-title">Dashboard</h1>
+      <div class="page-badge">📅 ${today}</div>
+    </div>
+    <div class="card hero-card">
+      <div class="hero-label">Posición neta actual</div>
+      <div class="hero-row">
+        <div class="hero-amount">${fmt(d.bank_total)}</div>
+      </div>
+    </div>
+    ${alertSection}
+    <div class="card chart-card" style="margin-bottom:16px">
+      <div class="section-title">Neto semanal (entradas – salidas)</div>
+      <div style="display:flex;gap:16px;font-size:11px;color:var(--gray);margin-bottom:12px">
+        <span>🟩 Semana positiva</span><span>🟥 Semana negativa</span>
+      </div>
+      <div class="chart-wrap"><canvas id="chart-neto"></canvas></div>
+    </div>
+    <div class="card" style="padding:16px 20px;margin-bottom:20px">
+      <div class="section-title">Posición de caja por semana · saldo bancos + neto acumulado</div>
+      <div class="forecast-row">${chips}</div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+      <div class="card chart-card">
+        <div class="section-title">AR — próximos cobros por semana</div>
+        <div class="chart-wrap"><canvas id="chart-cobros"></canvas></div>
+      </div>
+      <div class="card chart-card">
+        <div class="section-title">AP — próximos pagos por semana</div>
+        <div class="chart-wrap"><canvas id="chart-pagos"></canvas></div>
+      </div>
+    </div>`;
+
+  document.getElementById('page-content').innerHTML=html;
+
+  // Chart: Neto semanal
+  const netoCtx=document.getElementById('chart-neto').getContext('2d');
+  if(currentChart) currentChart.destroy();
+  currentChart=new Chart(netoCtx,{
+    type:'bar',
+    data:{
+      labels:fc.map(w=>w.label),
+      datasets:[{
+        label:'Neto semanal',
+        data:fc.map(w=>w.neto),
+        backgroundColor:fc.map(w=>w.neto>=0?'rgba(22,163,74,.75)':'rgba(220,38,38,.75)'),
+        borderRadius:4,borderSkipped:false,
+      }]
+    },
+    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
+      scales:{y:{ticks:{callback:v=>fmt(v)},grid:{color:'#f3f4f6'}},x:{grid:{display:false}}}}
+  });
+
+  // Chart: Cobros
+  const cobrosCtx=document.getElementById('chart-cobros').getContext('2d');
+  new Chart(cobrosCtx,{type:'bar',data:{labels:fc.map(w=>w.label),datasets:[{label:'Cobros',data:fc.map(w=>w.ingresos),backgroundColor:'rgba(220,38,38,.7)',borderRadius:3}]},
+    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
+      scales:{y:{ticks:{callback:v=>fmt(v)},grid:{color:'#f3f4f6'}},x:{grid:{display:false}}}}});
+
+  // Chart: Pagos
+  const pagosCtx=document.getElementById('chart-pagos').getContext('2d');
+  new Chart(pagosCtx,{type:'bar',data:{labels:fc.map(w=>w.label),datasets:[{label:'Pagos',data:fc.map(w=>w.pagos),backgroundColor:'rgba(37,99,235,.7)',borderRadius:3}]},
+    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
+      scales:{y:{ticks:{callback:v=>fmt(v)},grid:{color:'#f3f4f6'}},x:{grid:{display:false}}}}});
+};
+
+// ── TESORERÍA ──────────────────────────────────────────────────────────────────
+let _arData=[],_apData=[],_confData=[],_arMeta={},_apMeta={};
+pages.tesoreria=async()=>{
+  const [arRes,apRes,confRes]=await Promise.all([api.get('/api/ar'),api.get('/api/ap'),api.get('/api/conf')]);
+  _arData=arRes.data; _arMeta=arRes.meta;
+  _apData=apRes.data; _apMeta=apRes.meta;
+  _confData=confRes.data;
+  renderTesoreria();
+};
+function renderTesoreria(){
+  const html=`
+    <div class="page-top"><h1 class="page-title">Tesorería</h1></div>
+    <div class="tabs">
+      <button class="tab-btn active" onclick="switchTab('ar',this)">Cobros (AR)</button>
+      <button class="tab-btn" onclick="switchTab('ap',this)">Pagos (AP)</button>
+      <button class="tab-btn" onclick="switchTab('conf',this)">Confirming</button>
+    </div>
+    <div id="tab-ar" class="tab-pane active">${renderARTab()}</div>
+    <div id="tab-ap" class="tab-pane">${renderAPTab()}</div>
+    <div id="tab-conf" class="tab-pane">${renderConfTab()}</div>`;
+  document.getElementById('page-content').innerHTML=html;
+}
+function switchTab(id,btn){
+  document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
+  document.querySelectorAll('.tab-pane').forEach(p=>p.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById('tab-'+id).classList.add('active');
+}
+function renderARTab(){
+  const pend=_arData.filter(r=>['Pendiente','Parcialmente cobrado'].includes(r.estado));
+  const totalPend=pend.reduce((s,r)=>s+(+r.pendiente||0),0);
+  const venc=pend.filter(r=>isVencido(r.fecha_vto,r.estado));
+  const rows=_arData.map(r=>`<tr>
+    <td>${r.id}</td><td>${r.cliente||'—'}</td><td>${r.nro_factura||'—'}</td>
+    <td>${r.categoria||'—'}</td><td>${dateLabel(r.fecha_factura)}</td><td>${dateLabel(r.fecha_vto)}</td>
+    <td class="td-num">${fmt(r.base_imponible)}</td><td class="td-num">${fmt(r.iva)}</td>
+    <td class="td-num">${fmt(r.total)}</td><td class="td-num ${r.pendiente>0?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
+    <td>${statusBadge(isVencido(r.fecha_vto,r.estado)?'Vencido':r.estado)}</td>
+    <td><button class="btn btn-danger" onclick="deleteAR('${r.id}')">✕</button></td>
+  </tr>`).join('');
+  return `<div class="kpi-row" style="grid-template-columns:repeat(3,auto);justify-content:start">
+    <div class="kpi-card"><div class="kpi-label">Total pendiente</div><div class="kpi-value td-amt-neg">${fmt(totalPend)}</div></div>
+    <div class="kpi-card"><div class="kpi-label">Facturas pendientes</div><div class="kpi-value">${pend.length}</div></div>
+    <div class="kpi-card"><div class="kpi-label">Vencidas</div><div class="kpi-value td-amt-neg">${venc.length}</div></div>
+  </div>
+  <div class="toolbar">
+    <div class="toolbar-left">
+      <input class="search-box" placeholder="Buscar cliente..." oninput="filterAR(this.value)">
+      <select class="filter-sel" onchange="filterAREstado(this.value)"><option value="">Todos estados</option>${(_arMeta.estados||[]).map(e=>`<option>${e}</option>`).join('')}</select>
+    </div>
+    <button class="btn btn-primary" onclick="openARForm()">+ Nueva factura</button>
+  </div>
+  <div class="tbl-wrap"><table id="tbl-ar">
+    <thead><tr><th>#</th><th>Cliente</th><th>Factura</th><th>Categoría</th><th>F.Factura</th><th>F.Vto</th><th class="td-num">Base Imp.</th><th class="td-num">IVA</th><th class="td-num">Total</th><th class="td-num">Pendiente</th><th>Estado</th><th></th></tr></thead>
+    <tbody id="tbody-ar">${rows}</tbody>
+  </table></div>`;
+}
+function renderAPTab(){
+  const pend=_apData.filter(r=>r.estado==='Pendiente');
+  const totalPend=pend.reduce((s,r)=>s+(+r.pendiente||0),0);
+  const rows=_apData.map(r=>`<tr>
+    <td>${r.id}</td><td>${r.proveedor||'—'}</td><td>${r.nro_factura||'—'}</td>
+    <td>${r.categoria||'—'}</td><td>${dateLabel(r.fecha_factura)}</td><td>${dateLabel(r.fecha_vto)}</td>
+    <td class="td-num">${fmt(r.base_imponible)}</td><td class="td-num">${fmt(r.iva)}</td>
+    <td class="td-num">${fmt(r.total)}</td><td class="td-num ${r.pendiente>0?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
+    <td>${statusBadge(isVencido(r.fecha_vto,r.estado)?'Vencido':r.estado)}</td>
+    <td><button class="btn btn-danger" onclick="deleteAP('${r.id}')">✕</button></td>
+  </tr>`).join('');
+  return `<div class="kpi-row" style="grid-template-columns:repeat(3,auto);justify-content:start">
+    <div class="kpi-card"><div class="kpi-label">Total pendiente</div><div class="kpi-value td-amt-neg">${fmt(totalPend)}</div></div>
+    <div class="kpi-card"><div class="kpi-label">Facturas pendientes</div><div class="kpi-value">${pend.length}</div></div>
+  </div>
+  <div class="toolbar">
+    <div class="toolbar-left">
+      <input class="search-box" placeholder="Buscar proveedor..." oninput="filterAP(this.value)">
+      <select class="filter-sel" onchange="filterAPEstado(this.value)"><option value="">Todos estados</option>${(_apMeta.estados||[]).map(e=>`<option>${e}</option>`).join('')}</select>
+    </div>
+    <button class="btn btn-primary" onclick="openAPForm()">+ Nueva factura</button>
+  </div>
+  <div class="tbl-wrap"><table id="tbl-ap">
+    <thead><tr><th>#</th><th>Proveedor</th><th>Factura</th><th>Categoría</th><th>F.Factura</th><th>F.Vto</th><th class="td-num">Base Imp.</th><th class="td-num">IVA</th><th class="td-num">Total</th><th class="td-num">Pendiente</th><th>Estado</th><th></th></tr></thead>
+    <tbody id="tbody-ap">${rows}</tbody>
+  </table></div>`;
+}
+function renderConfTab(){
+  const pend=_confData.filter(r=>r.estado==='Pendiente');
+  const total=pend.reduce((s,r)=>s+(+r.pendiente||0),0);
+  const rows=_confData.map(r=>`<tr>
+    <td>${r.id}</td><td>${r.proveedor||'—'}</td><td>${r.nro_factura||'—'}</td>
+    <td>${dateLabel(r.fecha_pago)}</td><td>${r.plazo_dias||'—'}</td><td>${dateLabel(r.fecha_vto)}</td>
+    <td class="td-num">${fmt(r.importe)}</td><td class="td-num ${r.pendiente>0?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
+    <td>${statusBadge(r.estado)}</td>
+    <td><button class="btn btn-danger" onclick="deleteConf('${r.id}')">✕</button></td>
+  </tr>`).join('');
+  return `<div class="kpi-row" style="grid-template-columns:repeat(2,auto);justify-content:start">
+    <div class="kpi-card"><div class="kpi-label">Total pendiente</div><div class="kpi-value td-amt-neg">${fmt(total)}</div></div>
+    <div class="kpi-card"><div class="kpi-label">Líneas pendientes</div><div class="kpi-value">${pend.length}</div></div>
+  </div>
+  <div class="toolbar"><div class="toolbar-left"></div><button class="btn btn-primary" onclick="openConfForm()">+ Nueva línea</button></div>
+  <div class="tbl-wrap"><table>
+    <thead><tr><th>#</th><th>Proveedor</th><th>Factura</th><th>F.Pago</th><th>Plazo días</th><th>F.Vto</th><th class="td-num">Importe</th><th class="td-num">Pendiente</th><th>Estado</th><th></th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table></div>`;
+}
+
+// AR filters
+function filterAR(q){ document.querySelectorAll('#tbody-ar tr').forEach(r=>{ r.style.display=r.textContent.toLowerCase().includes(q.toLowerCase())?'':'none'; }); }
+function filterAREstado(e){ document.querySelectorAll('#tbody-ar tr').forEach(r=>{ r.style.display=(!e||r.cells[10]?.textContent.includes(e))?'':'none'; }); }
+function filterAP(q){ document.querySelectorAll('#tbody-ap tr').forEach(r=>{ r.style.display=r.textContent.toLowerCase().includes(q.toLowerCase())?'':'none'; }); }
+function filterAPEstado(e){ document.querySelectorAll('#tbody-ap tr').forEach(r=>{ r.style.display=(!e||r.cells[10]?.textContent.includes(e))?'':'none'; }); }
+
+// CRUD AR
+async function deleteAR(id){ if(!confirm('¿Eliminar?')) return; await api.del('/api/ar/'+id); _arData=_arData.filter(r=>r.id!=id); document.getElementById('tab-ar').innerHTML=renderARTab(); }
+async function deleteAP(id){ if(!confirm('¿Eliminar?')) return; await api.del('/api/ap/'+id); _apData=_apData.filter(r=>r.id!=id); document.getElementById('tab-ap').innerHTML=renderAPTab(); }
+async function deleteConf(id){ if(!confirm('¿Eliminar?')) return; await api.del('/api/conf/'+id); _confData=_confData.filter(r=>r.id!=id); document.getElementById('tab-conf').innerHTML=renderConfTab(); }
+
+function openARForm(){
+  const cats=(_arMeta.categorias||[]).map(c=>`<option>${c}</option>`).join('');
+  const dias=(_arMeta.dias_vto||[]).map(d=>`<option>${d}</option>`).join('');
+  const ivas=(_arMeta.iva||[]).map(i=>`<option>${i}</option>`).join('');
+  const ests=(_arMeta.estados||[]).map(e=>`<option>${e}</option>`).join('');
+  openModal('Nueva factura cobro',`<form onsubmit="submitAR(event)">
+    <div class="form-row"><div class="form-group"><label class="form-label">Cliente *</label><input class="form-input" name="cliente" required></div>
+    <div class="form-group"><label class="form-label">Nº Factura</label><input class="form-input" name="nro_factura"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Categoría</label><select class="form-input" name="categoria">${cats}</select></div>
+    <div class="form-group"><label class="form-label">IVA %</label><select class="form-input" name="pct_iva">${ivas}</select></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Fecha factura</label><input class="form-input" type="date" name="fecha_factura"></div>
+    <div class="form-group"><label class="form-label">Días vto</label><select class="form-input" name="dias_vto">${dias}</select></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Base imponible</label><input class="form-input" type="number" step="0.01" name="base_imponible" value="0"></div>
+    <div class="form-group"><label class="form-label">Estado</label><select class="form-input" name="estado">${ests}</select></div></div>
+    <div class="form-row single"><div class="form-group"><label class="form-label">Notas</label><input class="form-input" name="notas"></div></div>
+    <div class="form-actions"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Guardar</button></div>
+  </form>`);
+}
+async function submitAR(e){
+  e.preventDefault();
+  const fd=new FormData(e.target);
+  const row=Object.fromEntries(fd);
+  const base=parseFloat(row.base_imponible)||0;
+  const pctIva=parseFloat(row.pct_iva)||0;
+  row.iva=+(base*pctIva/100).toFixed(2);
+  row.total=+(base+row.iva).toFixed(2);
+  row.cobrado=0; row.pendiente=row.total;
+  const res=await api.post('/api/ar',row);
+  _arData=res.data; closeModal();
+  document.getElementById('tab-ar').innerHTML=renderARTab();
+}
+
+function openAPForm(){
+  const cats=(_apMeta.categorias||[]).map(c=>`<option>${c}</option>`).join('');
+  const dias=(_apMeta.dias_vto||[]).map(d=>`<option>${d}</option>`).join('');
+  const ivas=(_apMeta.iva||[]).map(i=>`<option>${i}</option>`).join('');
+  const ests=(_apMeta.estados||[]).map(e=>`<option>${e}</option>`).join('');
+  openModal('Nueva factura pago',`<form onsubmit="submitAP(event)">
+    <div class="form-row"><div class="form-group"><label class="form-label">Proveedor *</label><input class="form-input" name="proveedor" required></div>
+    <div class="form-group"><label class="form-label">Nº Factura</label><input class="form-input" name="nro_factura"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Categoría</label><select class="form-input" name="categoria">${cats}</select></div>
+    <div class="form-group"><label class="form-label">IVA %</label><select class="form-input" name="pct_iva">${ivas}</select></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Fecha factura</label><input class="form-input" type="date" name="fecha_factura"></div>
+    <div class="form-group"><label class="form-label">Días vto</label><select class="form-input" name="dias_vto">${dias}</select></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Base imponible</label><input class="form-input" type="number" step="0.01" name="base_imponible" value="0"></div>
+    <div class="form-group"><label class="form-label">Aranceles</label><input class="form-input" type="number" step="0.01" name="aranceles" value="0"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Estado</label><select class="form-input" name="estado">${ests}</select></div>
+    <div class="form-group"><label class="form-label">Autorización</label><select class="form-input" name="autorizacion"><option>Sí</option><option>No</option></select></div></div>
+    <div class="form-row single"><div class="form-group"><label class="form-label">Notas</label><input class="form-input" name="notas"></div></div>
+    <div class="form-actions"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Guardar</button></div>
+  </form>`);
+}
+async function submitAP(e){
+  e.preventDefault();
+  const fd=new FormData(e.target); const row=Object.fromEntries(fd);
+  const base=parseFloat(row.base_imponible)||0;
+  const pctIva=parseFloat(row.pct_iva)||0;
+  const aranceles=parseFloat(row.aranceles)||0;
+  row.iva=+(base*pctIva/100).toFixed(2);
+  row.total=+(base+row.iva+aranceles).toFixed(2);
+  row.pagado=0; row.pendiente=row.total;
+  const res=await api.post('/api/ap',row);
+  _apData=res.data; closeModal();
+  document.getElementById('tab-ap').innerHTML=renderAPTab();
+}
+
+function openConfForm(){
+  openModal('Nueva línea confirming',`<form onsubmit="submitConf(event)">
+    <div class="form-row"><div class="form-group"><label class="form-label">Proveedor *</label><input class="form-input" name="proveedor" required></div>
+    <div class="form-group"><label class="form-label">Nº Factura</label><input class="form-input" name="nro_factura"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Fecha pago</label><input class="form-input" type="date" name="fecha_pago"></div>
+    <div class="form-group"><label class="form-label">Plazo días</label><input class="form-input" type="number" name="plazo_dias" value="90"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Importe</label><input class="form-input" type="number" step="0.01" name="importe" value="0"></div>
+    <div class="form-group"><label class="form-label">Estado</label><select class="form-input" name="estado"><option>Pendiente</option><option>Pagado</option></select></div></div>
+    <div class="form-actions"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Guardar</button></div>
+  </form>`);
+}
+async function submitConf(e){
+  e.preventDefault();
+  const fd=new FormData(e.target); const row=Object.fromEntries(fd);
+  row.pendiente=row.importe;
+  const res=await api.post('/api/conf',row);
+  _confData=res.data; closeModal();
+  document.getElementById('tab-conf').innerHTML=renderConfTab();
+}
+
+// ── FINANCIACIÓN ──────────────────────────────────────────────────────────────
+pages.financiacion=async()=>{
+  const confRes=await api.get('/api/conf');
+  const conf=confRes.data;
+  const pend=conf.filter(r=>r.estado==='Pendiente').reduce((s,r)=>s+(+r.pendiente||0),0);
+  const total=conf.reduce((s,r)=>s+(+r.importe||0),0);
+  const utilPct=total>0?Math.round(pend/total*100):0;
+  const utilClass=utilPct>80?'high':utilPct>60?'mid':'safe';
+
+  const byProv={};
+  conf.filter(r=>r.estado==='Pendiente').forEach(r=>{
+    if(!byProv[r.proveedor]) byProv[r.proveedor]={total:0,pend:0};
+    byProv[r.proveedor].total+=(+r.importe||0);
+    byProv[r.proveedor].pend+=(+r.pendiente||0);
+  });
+
+  const utilBars=Object.entries(byProv).map(([prov,v])=>{
+    const pct=v.total>0?Math.round(v.pend/v.total*100):0;
+    const cls=pct>80?'high':pct>60?'mid':'safe';
+    return `<div class="util-bar-wrap">
+      <div class="util-bar-label"><span>${prov}</span><span>${fmt(v.pend)} / ${fmt(v.total)} · ${pct}%</span></div>
+      <div class="util-bar-bg"><div class="util-bar-fill ${cls}" style="width:${pct}%"></div></div>
+    </div>`;
+  }).join('') || '<div class="empty">Sin datos de confirming</div>';
+
+  const rows=conf.map(r=>`<tr>
+    <td>${r.id}</td><td>${r.proveedor||'—'}</td><td>${r.nro_factura||'—'}</td>
+    <td>${dateLabel(r.fecha_pago)}</td><td>${r.plazo_dias||'—'} días</td>
+    <td>${dateLabel(r.fecha_vto)}</td>
+    <td class="td-num">${fmt(r.importe)}</td><td class="td-num ${r.pendiente>0?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
+    <td>${statusBadge(r.estado)}</td>
+  </tr>`).join('');
+
+  document.getElementById('page-content').innerHTML=`
+    <div class="page-top"><h1 class="page-title">Financiación</h1></div>
+    <div class="kpi-row">
+      <div class="kpi-card"><div class="kpi-label">Total confirming</div><div class="kpi-value">${fmt(total)}</div></div>
+      <div class="kpi-card"><div class="kpi-label">Pendiente de pago</div><div class="kpi-value td-amt-neg">${fmt(pend)}</div></div>
+      <div class="kpi-card"><div class="kpi-label">% Utilización</div><div class="kpi-value">${utilPct}%</div></div>
+    </div>
+    <div class="card" style="padding:20px 24px;margin-bottom:20px">
+      <div class="section-title">Utilización por proveedor</div>
+      ${utilBars}
+    </div>
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>#</th><th>Proveedor</th><th>Factura</th><th>F.Pago</th><th>Plazo</th><th>F.Vto</th><th class="td-num">Importe</th><th class="td-num">Pendiente</th><th>Estado</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table></div>`;
+};
+
+// ── BANCOS ─────────────────────────────────────────────────────────────────────
+let _bankData=[],_bankMeta={};
+pages.bancos=async()=>{
+  const res=await api.get('/api/bancos');
+  _bankData=res.data; _bankMeta=res.meta;
+  renderBancos();
+};
+function renderBancos(){
+  const cuentas=_bankMeta.cuentas||[];
+  const saldos={}; cuentas.forEach(c=>saldos[c]=0);
+  _bankData.forEach(r=>{ if(r.cuenta) saldos[r.cuenta]=+r.saldo||0; });
+  const cards=cuentas.map(c=>`<div class="card banco-card">
+    <div class="banco-card-name">${c}</div>
+    <div class="banco-card-saldo ${saldos[c]<0?'neg':''}">${fmt(saldos[c])}</div>
+  </div>`).join('');
+
+  const rows=_bankData.slice().reverse().map(r=>`<tr>
+    <td>${r.cuenta||'—'}</td><td>${dateLabel(r.fecha)}</td><td>${r.concepto||'—'}</td>
+    <td>${r.categoria||'—'}</td>
+    <td class="td-num ${r.entrada>0?'td-amt-pos':''}">${r.entrada>0?fmt(r.entrada):'—'}</td>
+    <td class="td-num ${r.salida>0?'td-amt-neg':''}">${r.salida>0?fmt(r.salida):'—'}</td>
+    <td class="td-num">${fmt(r.saldo)}</td>
+    <td><button class="btn btn-danger" onclick="deleteBanco('${r.id}')">✕</button></td>
+  </tr>`).join('');
+
+  document.getElementById('page-content').innerHTML=`
+    <div class="page-top"><h1 class="page-title">Bancos</h1></div>
+    <div class="banco-cards">${cards}</div>
+    <div class="toolbar"><div class="toolbar-left"></div>
+      <button class="btn btn-primary" onclick="openBancoForm()">+ Nuevo movimiento</button>
+    </div>
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>Cuenta</th><th>Fecha</th><th>Concepto</th><th>Categoría</th><th class="td-num">Entrada</th><th class="td-num">Salida</th><th class="td-num">Saldo</th><th></th></tr></thead>
+      <tbody>${rows||'<tr><td colspan="8" class="empty">Sin movimientos</td></tr>'}</tbody>
+    </table></div>`;
+}
+async function deleteBanco(id){ if(!confirm('¿Eliminar?')) return; await api.del('/api/bancos/'+id); _bankData=_bankData.filter(r=>r.id!=id); renderBancos(); }
+function openBancoForm(){
+  const cuentas=(_bankMeta.cuentas||[]).map(c=>`<option>${c}</option>`).join('');
+  openModal('Nuevo movimiento bancario',`<form onsubmit="submitBanco(event)">
+    <div class="form-row"><div class="form-group"><label class="form-label">Cuenta</label><select class="form-input" name="cuenta">${cuentas}</select></div>
+    <div class="form-group"><label class="form-label">Fecha</label><input class="form-input" type="date" name="fecha"></div></div>
+    <div class="form-row single"><div class="form-group"><label class="form-label">Concepto *</label><input class="form-input" name="concepto" required></div></div>
+    <div class="form-row single"><div class="form-group"><label class="form-label">Categoría</label><input class="form-input" name="categoria"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Entrada</label><input class="form-input" type="number" step="0.01" name="entrada" value="0"></div>
+    <div class="form-group"><label class="form-label">Salida</label><input class="form-input" type="number" step="0.01" name="salida" value="0"></div></div>
+    <div class="form-row single"><div class="form-group"><label class="form-label">Saldo resultante</label><input class="form-input" type="number" step="0.01" name="saldo" required></div></div>
+    <div class="form-actions"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Guardar</button></div>
+  </form>`);
+}
+async function submitBanco(e){
+  e.preventDefault();
+  const fd=new FormData(e.target); const row=Object.fromEntries(fd);
+  const res=await api.post('/api/bancos',row);
+  _bankData=res.data; closeModal(); renderBancos(); loadSidebar();
+}
+
+// ── IVA ───────────────────────────────────────────────────────────────────────
+pages.iva=async()=>{
+  const res=await api.get('/api/iva');
+  const data=res.data;
+  const curMonth=new Date().toISOString().slice(0,7);
+  const cur=data.find(d=>d.mes===curMonth)||{iva_cobros:0,iva_pagos:0,neto:0};
+  const rows=data.slice().reverse().map(d=>`<tr>
+    <td>${d.mes}</td>
+    <td class="td-num td-amt-pos">${fmt(d.iva_cobros)}</td>
+    <td class="td-num td-amt-neg">${fmt(d.iva_pagos)}</td>
+    <td class="td-num ${d.neto>0?'td-amt-neg':'td-amt-pos'}">${fmt(d.neto)}</td>
+    <td>${d.neto>0?'<span class="badge badge-pendiente">A ingresar</span>':'<span class="badge badge-cobrado">A devolver</span>'}</td>
+  </tr>`).join('');
+
+  document.getElementById('page-content').innerHTML=`
+    <div class="page-top"><h1 class="page-title">IVA</h1></div>
+    <div class="card iva-hero">
+      <div>
+        <div class="iva-hero-label">IVA este mes · ${curMonth}</div>
+        <div class="iva-hero-amount ${cur.neto>0?'pagar':'devolver'}">${fmt(Math.abs(cur.neto))}</div>
+        <div class="iva-hero-detail">${cur.neto>0?'A ingresar en Hacienda':'A devolver por Hacienda'}</div>
+      </div>
+      <div style="margin-left:40px;font-size:13px;color:var(--gray)">
+        <div>IVA repercutido (cobros): <strong>${fmt(cur.iva_cobros)}</strong></div>
+        <div>IVA soportado (pagos): <strong>${fmt(cur.iva_pagos)}</strong></div>
+      </div>
+    </div>
+    <div class="card chart-card" style="margin-bottom:20px">
+      <div class="section-title">IVA neto mensual (a ingresar)</div>
+      <div class="chart-wrap"><canvas id="chart-iva"></canvas></div>
+    </div>
+    <div class="tbl-wrap"><table>
+      <thead><tr><th>Mes</th><th class="td-num">IVA cobros</th><th class="td-num">IVA pagos</th><th class="td-num">Neto</th><th>Estado</th></tr></thead>
+      <tbody>${rows||'<tr><td colspan="5" class="empty">Sin datos</td></tr>'}</tbody>
+    </table></div>`;
+
+  if(data.length){
+    const ctx=document.getElementById('chart-iva').getContext('2d');
+    if(currentChart) currentChart.destroy();
+    currentChart=new Chart(ctx,{type:'bar',
+      data:{labels:data.map(d=>d.mes),datasets:[{label:'IVA neto',data:data.map(d=>d.neto),
+        backgroundColor:data.map(d=>d.neto>0?'rgba(220,38,38,.7)':'rgba(22,163,74,.7)'),borderRadius:4}]},
+      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
+        scales:{y:{ticks:{callback:v=>fmt(v)},grid:{color:'#f3f4f6'}},x:{grid:{display:false}}}}});
+  }
+};
+
+// ── ESCENARIOS ────────────────────────────────────────────────────────────────
+let _scenData={};
+pages.escenarios=async()=>{
+  const res=await api.get('/api/escenarios');
+  _scenData=res;
+  renderEscenarios();
+};
+function renderEscenarios(){
+  const {base=[],proyectos=[],flujos=[]}=_scenData;
+  const colors=['#2563eb','#16a34a','#d97706','#9333ea','#dc2626','#0891b2'];
+  const projList=proyectos.map((p,i)=>{
+    const col=p.color||colors[i%colors.length];
+    return `<div class="escenario-proj-item">
+      <div style="display:flex;align-items:center">
+        <div class="proj-dot" style="background:${col}"></div>
+        <div><strong>${p.nombre}</strong><div style="font-size:11px;color:var(--gray)">${p.descripcion||''}</div></div>
+      </div>
+      <div style="display:flex;gap:6px">
+        <button class="btn btn-ghost" onclick="openAddFlujo('${p.id}','${p.nombre}')">+ Flujo</button>
+        <button class="btn btn-danger" onclick="deleteProyecto('${p.id}')">✕</button>
+      </div>
+    </div>`;
+  }).join('') || '<div class="empty">Sin proyectos. Crea el primero.</div>';
+
+  // Build overlaid forecast
+  const datasets=[{
+    label:'Base',data:base.map(w=>w.acumulado),
+    borderColor:'#9ca3af',backgroundColor:'transparent',borderWidth:2,pointRadius:0,
+  }];
+  proyectos.forEach((p,i)=>{
+    const col=p.color||colors[i%colors.length];
+    const projFlows=flujos.filter(f=>f.proyecto_id===p.id);
+    let acum=0;
+    const vals=base.map(w=>{
+      const pf=projFlows.filter(f=>f.fecha===w.semana);
+      const delta=pf.reduce((s,f)=>s+(f.tipo==='ingreso'?+f.importe:-+f.importe),0);
+      acum+=delta;
+      return w.acumulado+acum;
+    });
+    datasets.push({label:p.nombre,data:vals,borderColor:col,backgroundColor:'transparent',borderWidth:2,pointRadius:0,borderDash:[4,2]});
+  });
+
+  document.getElementById('page-content').innerHTML=`
+    <div class="page-top"><h1 class="page-title">Escenarios</h1></div>
+    <div class="card chart-card" style="margin-bottom:20px">
+      <div class="section-title">Posición acumulada — Base vs Proyectos</div>
+      <div style="height:260px"><canvas id="chart-esc"></canvas></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px">
+      <div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <div class="section-title" style="margin-bottom:0">Proyectos especiales</div>
+          <button class="btn btn-primary" onclick="openAddProyecto()">+ Proyecto</button>
+        </div>
+        <div class="escenario-proj-list">${projList}</div>
+      </div>
+      <div>
+        <div class="section-title">Flujos de los proyectos</div>
+        ${renderFlujosList()}
+      </div>
+    </div>`;
+
+  if(base.length){
+    const ctx=document.getElementById('chart-esc').getContext('2d');
+    if(currentChart) currentChart.destroy();
+    currentChart=new Chart(ctx,{type:'line',
+      data:{labels:base.map(w=>w.label),datasets},
+      options:{responsive:true,maintainAspectRatio:false,
+        plugins:{legend:{position:'bottom',labels:{boxWidth:12,font:{size:11}}},tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(c.raw)}}},
+        scales:{y:{ticks:{callback:v=>fmt(v)},grid:{color:'#f3f4f6'}},x:{grid:{display:false}}}}});
+  }
+}
+function renderFlujosList(){
+  const {proyectos=[],flujos=[]}=_scenData;
+  if(!flujos.length) return '<div class="empty">Sin flujos registrados</div>';
+  const rows=flujos.map(f=>{
+    const p=proyectos.find(p=>p.id===f.proyecto_id)||{};
+    return `<tr><td>${p.nombre||'—'}</td><td>${dateLabel(f.fecha)}</td><td>${f.concepto||'—'}</td>
+      <td class="td-num ${f.tipo==='ingreso'?'td-amt-pos':'td-amt-neg'}">${f.tipo==='ingreso'?'+':'-'}${fmt(f.importe)}</td>
+      <td><button class="btn btn-danger" onclick="deleteFlujo('${f.id}')">✕</button></td></tr>`;
+  }).join('');
+  return `<div class="tbl-wrap"><table><thead><tr><th>Proyecto</th><th>Fecha</th><th>Concepto</th><th class="td-num">Importe</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function openAddProyecto(){
+  openModal('Nuevo proyecto',`<form onsubmit="submitProyecto(event)">
+    <div class="form-row single"><div class="form-group"><label class="form-label">Nombre *</label><input class="form-input" name="nombre" required></div></div>
+    <div class="form-row single"><div class="form-group"><label class="form-label">Descripción</label><input class="form-input" name="descripcion"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Color</label><input class="form-input" type="color" name="color" value="#2563eb" style="height:38px;padding:2px"></div>
+    <div class="form-group"><label class="form-label">Activo</label><select class="form-input" name="activo"><option>Sí</option><option>No</option></select></div></div>
+    <div class="form-actions"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Guardar</button></div>
+  </form>`);
+}
+async function submitProyecto(e){
+  e.preventDefault();
+  const fd=new FormData(e.target); const row=Object.fromEntries(fd);
+  const res=await api.post('/api/escenarios/proyecto',row);
+  _scenData.proyectos=res.data; closeModal(); renderEscenarios();
+}
+async function deleteProyecto(id){ if(!confirm('¿Eliminar proyecto y sus flujos?')) return; await api.del('/api/escenarios/proyecto/'+id); _scenData.proyectos=_scenData.proyectos.filter(p=>p.id!=id); renderEscenarios(); }
+function openAddFlujo(projId,projName){
+  openModal(`Nuevo flujo — ${projName}`,`<form onsubmit="submitFlujo(event)">
+    <input type="hidden" name="proyecto_id" value="${projId}">
+    <div class="form-row single"><div class="form-group"><label class="form-label">Concepto *</label><input class="form-input" name="concepto" required></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Fecha</label><input class="form-input" type="date" name="fecha"></div>
+    <div class="form-group"><label class="form-label">Tipo</label><select class="form-input" name="tipo"><option value="ingreso">Ingreso</option><option value="pago">Pago</option></select></div></div>
+    <div class="form-row single"><div class="form-group"><label class="form-label">Importe</label><input class="form-input" type="number" step="0.01" name="importe" value="0"></div></div>
+    <div class="form-actions"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Guardar</button></div>
+  </form>`);
+}
+async function submitFlujo(e){
+  e.preventDefault();
+  const fd=new FormData(e.target); const row=Object.fromEntries(fd);
+  const res=await api.post('/api/escenarios/flujo',row);
+  _scenData.flujos=res.data; closeModal(); renderEscenarios();
+}
+async function deleteFlujo(id){ await api.del('/api/escenarios/flujo/'+id); _scenData.flujos=_scenData.flujos.filter(f=>f.id!=id); renderEscenarios(); }
+</script>
+</body>
+</html>

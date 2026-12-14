@@ -1,0 +1,303 @@
+"""
+ARRELS Barcelona — Cash Flow
+FastAPI backend: sirve la SPA y expone endpoints JSON.
+"""
+from __future__ import annotations
+
+import os
+from datetime import date, timedelta
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+
+from utils.data import (
+    AR_CATEGORIAS, AR_DIAS_VTO, AR_IVA, AR_ESTADOS,
+    AP_CATEGORIAS, AP_DIAS_VTO, AP_IVA, AP_ESTADOS, AP_AUTORIZACION,
+    CONF_ESTADOS, BANK_CUENTAS,
+    load_ar, load_ap, load_conf, load_bank, load_proj, load_flows,
+    save_ar, save_ap, save_conf, save_bank, save_proj, save_flows,
+    add_ar_row, add_ap_row, add_conf_row, add_bank_row, add_proj_row, add_flow_row,
+    compute_forecast, _parse_date,
+)
+
+app = FastAPI(title="ARRELS Cash Flow", docs_url=None, redoc_url=None)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# ── STATIC FILES ──────────────────────────────────────────────────────────────
+static_dir = Path(__file__).parent / "static"
+app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
+@app.get("/")
+async def index():
+    return FileResponse(str(static_dir / "index.html"))
+
+# ── HELPERS ───────────────────────────────────────────────────────────────────
+def df_to_records(df: pd.DataFrame) -> list[dict]:
+    return df.where(pd.notna(df), None).to_dict(orient="records")
+
+def fmt(val: float) -> str:
+    return f"{val:,.0f} €".replace(",", ".")
+
+# ── DASHBOARD ─────────────────────────────────────────────────────────────────
+@app.get("/api/dashboard")
+async def dashboard():
+    today = date.today()
+    ar    = load_ar()
+    ap    = load_ap()
+    conf  = load_conf()
+    bank  = load_bank()
+    fc    = compute_forecast(weeks=8)
+
+    # Posición bancaria
+    bank_total = float(bank["saldo"].sum()) if not bank.empty else 0.0
+    bank_by_cuenta = {}
+    if not bank.empty:
+        for cuenta in bank["cuenta"].unique():
+            sub = bank[bank["cuenta"] == cuenta]
+            bank_by_cuenta[cuenta] = float(sub["saldo"].iloc[-1]) if not sub.empty else 0.0
+
+    # AR pendiente total
+    ar_pend = float(ar.loc[ar["estado"].isin(["Pendiente","Parcialmente cobrado"]), "pendiente"].sum()) if not ar.empty else 0.0
+    # AP pendiente total
+    ap_pend = float(ap.loc[ap["estado"] == "Pendiente", "pendiente"].sum()) if not ap.empty else 0.0
+
+    # Alertas
+    today_dt = today
+    ar_venc  = ar.loc[ar["estado"].isin(["Pendiente","Parcialmente cobrado"])] if not ar.empty else pd.DataFrame()
+    if not ar_venc.empty:
+        ar_venc = ar_venc[ar_venc["fecha_vto"].apply(lambda x: (d := _parse_date(x)) is not None and d < today_dt)]
+    cobros_venc_count  = len(ar_venc)
+    cobros_venc_amount = float(ar_venc["pendiente"].sum()) if not ar_venc.empty else 0.0
+
+    ap_venc = ap.loc[ap["estado"] == "Pendiente"] if not ap.empty else pd.DataFrame()
+    if not ap_venc.empty:
+        ap_venc = ap_venc[ap_venc["fecha_vto"].apply(lambda x: (d := _parse_date(x)) is not None and d < today_dt)]
+    pagos_venc_count  = len(ap_venc)
+    pagos_venc_amount = float(ap_venc["pendiente"].sum()) if not ap_venc.empty else 0.0
+
+    week_end = today + timedelta(days=6 - today.weekday())
+    conf_week = conf.loc[conf["estado"] == "Pendiente"] if not conf.empty else pd.DataFrame()
+    if not conf_week.empty:
+        conf_week = conf_week[conf_week["fecha_vto"].apply(
+            lambda x: (d := _parse_date(x)) is not None and today_dt <= d <= week_end
+        )]
+    conf_count  = len(conf_week)
+    conf_amount = float(conf_week["pendiente"].sum()) if not conf_week.empty else 0.0
+
+    # Forecast
+    fc_records = fc.to_dict(orient="records")
+
+    return {
+        "bank_total": round(bank_total, 2),
+        "bank_by_cuenta": bank_by_cuenta,
+        "ar_pendiente": round(ar_pend, 2),
+        "ap_pendiente": round(ap_pend, 2),
+        "net_forecast": round(bank_total + fc["neto"].sum(), 2),
+        "alerts": {
+            "cobros_vencidos": {"count": cobros_venc_count, "amount": round(cobros_venc_amount, 2)},
+            "pagos_vencidos":  {"count": pagos_venc_count,  "amount": round(pagos_venc_amount,  2)},
+            "confirming":      {"count": conf_count,         "amount": round(conf_amount,         2)},
+        },
+        "forecast": fc_records,
+        "week": f"Semana {today.isocalendar()[1]}",
+        "today": today.isoformat(),
+    }
+
+# ── AR (Cobros) ───────────────────────────────────────────────────────────────
+@app.get("/api/ar")
+async def get_ar():
+    return {
+        "data": df_to_records(load_ar()),
+        "meta": {
+            "categorias": AR_CATEGORIAS, "dias_vto": AR_DIAS_VTO,
+            "iva": AR_IVA, "estados": AR_ESTADOS,
+        }
+    }
+
+@app.post("/api/ar")
+async def post_ar(request: Request):
+    body = await request.json()
+    df = add_ar_row(body)
+    return {"ok": True, "data": df_to_records(df)}
+
+@app.delete("/api/ar/{row_id}")
+async def delete_ar(row_id: str):
+    df = load_ar()
+    df = df[df["id"] != row_id]
+    save_ar(df)
+    return {"ok": True}
+
+@app.put("/api/ar/{row_id}")
+async def put_ar(row_id: str, request: Request):
+    body = await request.json()
+    df = load_ar()
+    idx = df[df["id"] == row_id].index
+    if idx.empty:
+        raise HTTPException(404, "Row not found")
+    for k, v in body.items():
+        if k in df.columns:
+            df.at[idx[0], k] = v
+    save_ar(df)
+    return {"ok": True, "data": df_to_records(df)}
+
+# ── AP (Pagos) ────────────────────────────────────────────────────────────────
+@app.get("/api/ap")
+async def get_ap():
+    return {
+        "data": df_to_records(load_ap()),
+        "meta": {
+            "categorias": AP_CATEGORIAS, "dias_vto": AP_DIAS_VTO,
+            "iva": AP_IVA, "estados": AP_ESTADOS, "autorizacion": AP_AUTORIZACION,
+        }
+    }
+
+@app.post("/api/ap")
+async def post_ap(request: Request):
+    body = await request.json()
+    df = add_ap_row(body)
+    return {"ok": True, "data": df_to_records(df)}
+
+@app.delete("/api/ap/{row_id}")
+async def delete_ap(row_id: str):
+    df = load_ap()
+    df = df[df["id"] != row_id]
+    save_ap(df)
+    return {"ok": True}
+
+@app.put("/api/ap/{row_id}")
+async def put_ap(row_id: str, request: Request):
+    body = await request.json()
+    df = load_ap()
+    idx = df[df["id"] == row_id].index
+    if idx.empty:
+        raise HTTPException(404, "Row not found")
+    for k, v in body.items():
+        if k in df.columns:
+            df.at[idx[0], k] = v
+    save_ap(df)
+    return {"ok": True, "data": df_to_records(df)}
+
+# ── CONFIRMING ────────────────────────────────────────────────────────────────
+@app.get("/api/conf")
+async def get_conf():
+    return {"data": df_to_records(load_conf()), "meta": {"estados": CONF_ESTADOS}}
+
+@app.post("/api/conf")
+async def post_conf(request: Request):
+    body = await request.json()
+    df = add_conf_row(body)
+    return {"ok": True, "data": df_to_records(df)}
+
+@app.delete("/api/conf/{row_id}")
+async def delete_conf(row_id: str):
+    df = load_conf()
+    df = df[df["id"] != row_id]
+    save_conf(df)
+    return {"ok": True}
+
+# ── BANCOS ────────────────────────────────────────────────────────────────────
+@app.get("/api/bancos")
+async def get_bancos():
+    return {"data": df_to_records(load_bank()), "meta": {"cuentas": BANK_CUENTAS}}
+
+@app.post("/api/bancos")
+async def post_banco(request: Request):
+    body = await request.json()
+    df = add_bank_row(body)
+    return {"ok": True, "data": df_to_records(df)}
+
+@app.delete("/api/bancos/{row_id}")
+async def delete_banco(row_id: str):
+    df = load_bank()
+    df = df[df["id"] != row_id]
+    save_bank(df)
+    return {"ok": True}
+
+# ── IVA ───────────────────────────────────────────────────────────────────────
+@app.get("/api/iva")
+async def get_iva():
+    ar = load_ar()
+    ap = load_ap()
+
+    months: dict[str, dict] = {}
+
+    # IVA cobrado (AR)
+    if not ar.empty:
+        for _, row in ar.iterrows():
+            if row.get("estado") not in ("Cobrado", "Parcialmente cobrado"): continue
+            d = _parse_date(row.get("fecha_factura"))
+            if not d: continue
+            key = f"{d.year}-{d.month:02d}"
+            months.setdefault(key, {"mes": key, "iva_cobros": 0.0, "iva_pagos": 0.0})
+            months[key]["iva_cobros"] += float(row.get("iva") or 0)
+
+    # IVA soportado (AP)
+    if not ap.empty:
+        for _, row in ap.iterrows():
+            if row.get("estado") != "Pagado": continue
+            d = _parse_date(row.get("fecha_factura"))
+            if not d: continue
+            key = f"{d.year}-{d.month:02d}"
+            months.setdefault(key, {"mes": key, "iva_cobros": 0.0, "iva_pagos": 0.0})
+            months[key]["iva_pagos"] += float(row.get("iva") or 0)
+
+    result = []
+    for key in sorted(months.keys()):
+        m = months[key]
+        m["neto"] = round(m["iva_cobros"] - m["iva_pagos"], 2)
+        m["iva_cobros"] = round(m["iva_cobros"], 2)
+        m["iva_pagos"]  = round(m["iva_pagos"],  2)
+        result.append(m)
+
+    return {"data": result}
+
+# ── ESCENARIOS ────────────────────────────────────────────────────────────────
+@app.get("/api/escenarios")
+async def get_escenarios():
+    base = compute_forecast(weeks=24).to_dict(orient="records")
+    projs = df_to_records(load_proj())
+    flows = df_to_records(load_flows())
+    return {"base": base, "proyectos": projs, "flujos": flows}
+
+@app.post("/api/escenarios/proyecto")
+async def add_proyecto(request: Request):
+    body = await request.json()
+    df = add_proj_row(body)
+    return {"ok": True, "data": df_to_records(df)}
+
+@app.delete("/api/escenarios/proyecto/{proj_id}")
+async def del_proyecto(proj_id: str):
+    df = load_proj()
+    df = df[df["id"] != proj_id]
+    save_proj(df)
+    return {"ok": True}
+
+@app.post("/api/escenarios/flujo")
+async def add_flujo(request: Request):
+    body = await request.json()
+    df = add_flow_row(body)
+    return {"ok": True, "data": df_to_records(df)}
+
+@app.delete("/api/escenarios/flujo/{flow_id}")
+async def del_flujo(flow_id: str):
+    df = load_flows()
+    df = df[df["id"] != flow_id]
+    save_flows(df)
+    return {"ok": True}
+
+# ── RUN ───────────────────────────────────────────────────────────────────────
+if __name__ == "__main__":
+    import uvicorn
+    port = int(os.environ.get("PORT", 8000))
+    uvicorn.run("main:app", host="0.0.0.0", port=port, reload=True)

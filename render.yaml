@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: arrels-cashflow
+    runtime: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: GCP_CREDENTIALS
+        sync: false   # lo pegas manualmente en Render dashboard
+    autoDeploy: true
