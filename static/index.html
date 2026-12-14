@@ -281,8 +281,17 @@ const fmtSign = n => {
 };
 const dateLabel = s => {
   if(!s) return '';
-  const d = new Date(s+'T00:00:00');
-  return d.toLocaleDateString('es-ES',{day:'2-digit',month:'short'});
+  let d;
+  if(/^\d{4}-\d{2}-\d{2}/.test(s)) d = new Date(s+'T00:00:00');
+  else if(/^\d{2}\/\d{2}\/\d{2,4}/.test(s)) {
+    const [dd,mm,yy] = s.split('/');
+    d = new Date(`20${yy.length===2?yy:yy.slice(-2)}-${mm}-${dd}T00:00:00`);
+  } else d = new Date(s);
+  if(isNaN(d.getTime())) return s;
+  const dd=String(d.getDate()).padStart(2,'0');
+  const mm=String(d.getMonth()+1).padStart(2,'0');
+  const yy=String(d.getFullYear()).slice(-2);
+  return `${dd}/${mm}/${yy}`;
 };
 const statusBadge = s => {
   const map = {
@@ -296,6 +305,14 @@ const isVencido = (fechaStr, estado) => {
   if(!fechaStr||estado==='Cobrado'||estado==='Pagado'||estado==='Cancelado') return false;
   return new Date(fechaStr+'T00:00:00') < new Date();
 };
+
+// ── XLS DOWNLOAD ─────────────────────────────────────────────────────────────
+function downloadXLS(data, filename) {
+  const ws = XLSX.utils.json_to_sheet(data);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Datos');
+  XLSX.writeFile(wb, filename+'.xlsx');
+}
 
 // ── API ───────────────────────────────────────────────────────────────────────
 const api = {
@@ -495,7 +512,10 @@ function renderARTab(){
       <input class="search-box" placeholder="Buscar cliente..." oninput="filterAR(this.value)">
       <select class="filter-sel" onchange="filterAREstado(this.value)"><option value="">Todos estados</option>${(_arMeta.estados||[]).map(e=>`<option>${e}</option>`).join('')}</select>
     </div>
-    <button class="btn btn-primary" onclick="openARForm()">+ Nueva factura</button>
+    <div style="display:flex;gap:8px">
+      <button class="btn btn-ghost" onclick="downloadXLS(_arData,'cobros')">⬇ XLS</button>
+      <button class="btn btn-primary" onclick="openARForm()">+ Nueva factura</button>
+    </div>
   </div>
   <div class="tbl-wrap"><table id="tbl-ar">
     <thead><tr><th>#</th><th>Cliente</th><th>Factura</th><th>Categoría</th><th>F.Factura</th><th>F.Vto</th><th class="td-num">Base Imp.</th><th class="td-num">IVA</th><th class="td-num">Total</th><th class="td-num">Pendiente</th><th>Estado</th><th></th></tr></thead>
@@ -522,7 +542,10 @@ function renderAPTab(){
       <input class="search-box" placeholder="Buscar proveedor..." oninput="filterAP(this.value)">
       <select class="filter-sel" onchange="filterAPEstado(this.value)"><option value="">Todos estados</option>${(_apMeta.estados||[]).map(e=>`<option>${e}</option>`).join('')}</select>
     </div>
-    <button class="btn btn-primary" onclick="openAPForm()">+ Nueva factura</button>
+    <div style="display:flex;gap:8px">
+      <button class="btn btn-ghost" onclick="downloadXLS(_apData,'pagos')">⬇ XLS</button>
+      <button class="btn btn-primary" onclick="openAPForm()">+ Nueva factura</button>
+    </div>
   </div>
   <div class="tbl-wrap"><table id="tbl-ap">
     <thead><tr><th>#</th><th>Proveedor</th><th>Factura</th><th>Categoría</th><th>F.Factura</th><th>F.Vto</th><th class="td-num">Base Imp.</th><th class="td-num">IVA</th><th class="td-num">Total</th><th class="td-num">Pendiente</th><th>Estado</th><th></th></tr></thead>
@@ -532,18 +555,23 @@ function renderAPTab(){
 function renderConfTab(){
   const pend=_confData.filter(r=>r.estado==='Pendiente');
   const total=pend.reduce((s,r)=>s+(+r.pendiente||0),0);
-  const rows=_confData.map(r=>`<tr>
+  const rows=_confData.map(r=>{
+    const venc=isVencido(r.fecha_vto,r.estado);
+    return `<tr>
     <td>${r.id}</td><td>${r.proveedor||'—'}</td><td>${r.nro_factura||'—'}</td>
     <td>${dateLabel(r.fecha_pago)}</td><td>${r.plazo_dias||'—'}</td><td>${dateLabel(r.fecha_vto)}</td>
-    <td class="td-num">${fmt(r.importe)}</td><td class="td-num ${r.pendiente>0?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
-    <td>${statusBadge(r.estado)}</td>
+    <td class="td-num">${fmt(r.importe)}</td><td class="td-num ${venc?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
+    <td>${statusBadge(venc?'Vencido':r.estado)}</td>
     <td><button class="btn btn-danger" onclick="deleteConf('${r.id}')">✕</button></td>
-  </tr>`).join('');
+  </tr>`;}).join('');
   return `<div class="kpi-row" style="grid-template-columns:repeat(2,auto);justify-content:start">
-    <div class="kpi-card"><div class="kpi-label">Total pendiente</div><div class="kpi-value td-amt-neg">${fmt(total)}</div></div>
+    <div class="kpi-card"><div class="kpi-label">Total pendiente</div><div class="kpi-value">${fmt(total)}</div></div>
     <div class="kpi-card"><div class="kpi-label">Líneas pendientes</div><div class="kpi-value">${pend.length}</div></div>
   </div>
-  <div class="toolbar"><div class="toolbar-left"></div><button class="btn btn-primary" onclick="openConfForm()">+ Nueva línea</button></div>
+  <div class="toolbar"><div class="toolbar-left"></div>
+    <button class="btn btn-ghost" onclick="downloadXLS(_confData,'confirming')">⬇ XLS</button>
+    <button class="btn btn-primary" onclick="openConfForm()">+ Nueva línea</button>
+  </div>
   <div class="tbl-wrap"><table>
     <thead><tr><th>#</th><th>Proveedor</th><th>Factura</th><th>F.Pago</th><th>Plazo días</th><th>F.Vto</th><th class="td-num">Importe</th><th class="td-num">Pendiente</th><th>Estado</th><th></th></tr></thead>
     <tbody>${rows}</tbody>
@@ -672,24 +700,30 @@ pages.financiacion=async()=>{
     </div>`;
   }).join('') || '<div class="empty">Sin datos de confirming</div>';
 
-  const rows=conf.map(r=>`<tr>
+  const rows=conf.map(r=>{
+    const venc = isVencido(r.fecha_vto, r.estado);
+    return `<tr>
     <td>${r.id}</td><td>${r.proveedor||'—'}</td><td>${r.nro_factura||'—'}</td>
     <td>${dateLabel(r.fecha_pago)}</td><td>${r.plazo_dias||'—'} días</td>
     <td>${dateLabel(r.fecha_vto)}</td>
-    <td class="td-num">${fmt(r.importe)}</td><td class="td-num ${r.pendiente>0?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
-    <td>${statusBadge(r.estado)}</td>
-  </tr>`).join('');
+    <td class="td-num">${fmt(r.importe)}</td>
+    <td class="td-num ${venc?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
+    <td>${statusBadge(venc?'Vencido':r.estado)}</td>
+  </tr>`;}).join('');
 
   document.getElementById('page-content').innerHTML=`
     <div class="page-top"><h1 class="page-title">Financiación</h1></div>
     <div class="kpi-row">
       <div class="kpi-card"><div class="kpi-label">Total confirming</div><div class="kpi-value">${fmt(total)}</div></div>
-      <div class="kpi-card"><div class="kpi-label">Pendiente de pago</div><div class="kpi-value td-amt-neg">${fmt(pend)}</div></div>
+      <div class="kpi-card"><div class="kpi-label">Pendiente de pago</div><div class="kpi-value">${fmt(pend)}</div></div>
       <div class="kpi-card"><div class="kpi-label">% Utilización</div><div class="kpi-value">${utilPct}%</div></div>
     </div>
     <div class="card" style="padding:20px 24px;margin-bottom:20px">
       <div class="section-title">Utilización por proveedor</div>
       ${utilBars}
+    </div>
+    <div class="toolbar" style="margin-bottom:12px"><div></div>
+      <button class="btn btn-ghost" onclick="downloadXLS(_confData,'financiacion')">⬇ XLS</button>
     </div>
     <div class="tbl-wrap"><table>
       <thead><tr><th>#</th><th>Proveedor</th><th>Factura</th><th>F.Pago</th><th>Plazo</th><th>F.Vto</th><th class="td-num">Importe</th><th class="td-num">Pendiente</th><th>Estado</th></tr></thead>
@@ -698,7 +732,7 @@ pages.financiacion=async()=>{
 };
 
 // ── BANCOS ─────────────────────────────────────────────────────────────────────
-let _bankData=[],_bankMeta={};
+let _bankData=[],_bankMeta={},_lastImportIds=[];
 pages.bancos=async()=>{
   const res=await api.get('/api/bancos');
   _bankData=res.data; _bankMeta=res.meta;
@@ -726,12 +760,16 @@ function renderBancos(){
     <div class="page-top"><h1 class="page-title">Bancos</h1></div>
     <div class="banco-cards">${cards}</div>
     <input type="file" id="extracto-input" accept=".csv,.xlsx,.xls" style="display:none" onchange="handleExtracto(this)">
-  <div class="toolbar"><div class="toolbar-left"></div>
-      <div style="display:flex;gap:8px">
-        <button class="btn btn-ghost" onclick="document.getElementById('extracto-input').click()">📥 Importar extracto</button>
-        <button class="btn btn-primary" onclick="openBancoForm()">+ Nuevo movimiento</button>
-      </div>
+  <div class="toolbar">
+    <div class="toolbar-left">
+      ${_lastImportIds.length ? `<button class="btn btn-danger" onclick="undoLastImport()">↩ Deshacer última importación (${_lastImportIds.length} filas)</button>` : ''}
     </div>
+    <div style="display:flex;gap:8px">
+      <button class="btn btn-ghost" onclick="downloadXLS(_bankData,'bancos')">⬇ XLS</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('extracto-input').click()">📥 Importar extracto</button>
+      <button class="btn btn-primary" onclick="openBancoForm()">+ Nuevo movimiento</button>
+    </div>
+  </div>
     <div class="tbl-wrap"><table>
       <thead><tr><th>Cuenta</th><th>Fecha</th><th>Concepto</th><th>Categoría</th><th class="td-num">Entrada</th><th class="td-num">Salida</th><th class="td-num">Saldo</th><th></th></tr></thead>
       <tbody>${rows||'<tr><td colspan="8" class="empty">Sin movimientos</td></tr>'}</tbody>
@@ -756,6 +794,14 @@ async function submitBanco(e){
   const fd=new FormData(e.target); const row=Object.fromEntries(fd);
   const res=await api.post('/api/bancos',row);
   _bankData=res.data; closeModal(); renderBancos(); loadSidebar();
+}
+
+async function undoLastImport(){
+  if(!_lastImportIds.length||!confirm(`¿Eliminar las ${_lastImportIds.length} filas de la última importación?`)) return;
+  for(const id of _lastImportIds) await api.del('/api/bancos/'+id);
+  _lastImportIds=[];
+  const res=await api.get('/api/bancos');
+  _bankData=res.data; renderBancos(); loadSidebar();
 }
 
 // ── IVA ───────────────────────────────────────────────────────────────────────
@@ -1047,6 +1093,9 @@ async function confirmImport(raw) {
 
   const res = await api.post('/api/bancos/import', {rows});
   _bankData = res.data;
+  // Store IDs of newly imported rows for undo
+  const allIds = _bankData.map(r=>r.id);
+  _lastImportIds = allIds.slice(-rows.length);
   renderBancos();
   loadSidebar();
 }
