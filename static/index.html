@@ -523,27 +523,44 @@ function switchTab(id,btn){
   btn.classList.add('active');
   document.getElementById('tab-'+id).classList.add('active');
 }
+let _arF={q:'',cliente:'',categoria:'',estado:''};
+let _apF={q:'',proveedor:'',categoria:'',estado:''};
+
 function renderARTab(){
   const pend=_arData.filter(r=>['Pendiente','Parcialmente cobrado'].includes(r.estado));
   const totalPend=pend.reduce((s,r)=>s+(+r.pendiente||0),0);
   const venc=pend.filter(r=>isVencido(r.fecha_vto,r.estado));
-  const rows=_arData.map(r=>`<tr>
-    <td>${r.id}</td><td>${r.cliente||'—'}</td><td>${r.nro_factura||'—'}</td>
-    <td>${r.categoria||'—'}</td><td>${dateLabel(r.fecha_factura)}</td><td>${dateLabel(r.fecha_vto)}</td>
-    <td class="td-num">${fmt(r.base_imponible)}</td><td class="td-num">${fmt(r.iva)}</td>
-    <td class="td-num">${fmt(r.total)}</td><td class="td-num ${r.pendiente>0?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
-    <td>${statusBadge(isVencido(r.fecha_vto,r.estado)?'Vencido':r.estado)}</td>
-    <td><button class="btn btn-danger" onclick="deleteAR('${r.id}')">✕</button></td>
-  </tr>`).join('');
+  const rows=_arData.map(r=>{
+    const est=isVencido(r.fecha_vto,r.estado)?'Vencido':r.estado;
+    return `<tr data-q="${(r.cliente||'').toLowerCase()} ${(r.nro_factura||'').toLowerCase()} ${(r.categoria||'').toLowerCase()}"
+      data-cliente="${r.cliente||''}" data-categoria="${r.categoria||''}" data-estado="${est}">
+      <td>${r.id}</td><td>${r.cliente||'—'}</td><td>${r.nro_factura||'—'}</td>
+      <td>${r.categoria||'—'}</td><td>${dateLabel(r.fecha_factura)}</td><td>${dateLabel(r.fecha_vto)}</td>
+      <td class="td-num">${fmt(r.base_imponible)}</td><td class="td-num">${fmt(r.iva)}</td>
+      <td class="td-num">${fmt(r.total)}</td><td class="td-num ${r.pendiente>0?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
+      <td>${statusBadge(est)}</td>
+      <td><button class="btn btn-danger" onclick="deleteAR('${r.id}')">✕</button></td>
+    </tr>`;}).join('');
+  const clientes=[...new Set(_arData.map(r=>r.cliente).filter(Boolean))].sort();
+  const cats=[...new Set(_arData.map(r=>r.categoria).filter(Boolean))].sort();
+  const estados=['Pendiente','Parcialmente cobrado','Cobrado','Vencido'];
   return `<div class="kpi-row" style="grid-template-columns:repeat(3,auto);justify-content:start">
     <div class="kpi-card"><div class="kpi-label">Total pendiente</div><div class="kpi-value td-amt-neg">${fmt(totalPend)}</div></div>
     <div class="kpi-card"><div class="kpi-label">Facturas pendientes</div><div class="kpi-value">${pend.length}</div></div>
     <div class="kpi-card"><div class="kpi-label">Vencidas</div><div class="kpi-value td-amt-neg">${venc.length}</div></div>
   </div>
   <div class="toolbar">
-    <div class="toolbar-left">
-      <input class="search-box" placeholder="Buscar cliente..." oninput="filterAR(this.value)">
-      <select class="filter-sel" onchange="filterAREstado(this.value)"><option value="">Todos estados</option>${(_arMeta.estados||[]).map(e=>`<option>${e}</option>`).join('')}</select>
+    <div class="toolbar-left" style="flex-wrap:wrap;gap:6px">
+      <input class="search-box" placeholder="Buscar..." oninput="_arF.q=this.value;applyARF()" style="width:160px">
+      <select class="filter-sel" onchange="_arF.cliente=this.value;applyARF()">
+        <option value="">Todos clientes</option>${clientes.map(c=>`<option>${c}</option>`).join('')}
+      </select>
+      <select class="filter-sel" onchange="_arF.categoria=this.value;applyARF()">
+        <option value="">Todas categorías</option>${cats.map(c=>`<option>${c}</option>`).join('')}
+      </select>
+      <select class="filter-sel" onchange="_arF.estado=this.value;applyARF()">
+        <option value="">Todos estados</option>${estados.map(e=>`<option>${e}</option>`).join('')}
+      </select>
     </div>
     <div style="display:flex;gap:8px">
       <button class="btn btn-ghost" onclick="downloadXLS(_arData,'cobros')">⬇ XLS</button>
@@ -555,26 +572,50 @@ function renderARTab(){
     <tbody id="tbody-ar">${rows}</tbody>
   </table></div>`;
 }
+function applyARF(){
+  document.querySelectorAll('#tbody-ar tr').forEach(r=>{
+    const show=(!_arF.q||r.dataset.q.includes(_arF.q.toLowerCase()))
+      &&(!_arF.cliente||r.dataset.cliente===_arF.cliente)
+      &&(!_arF.categoria||r.dataset.categoria===_arF.categoria)
+      &&(!_arF.estado||r.dataset.estado===_arF.estado);
+    r.style.display=show?'':'none';
+  });
+}
+
 function renderAPTab(){
   const pend=_apData.filter(r=>r.estado==='Pendiente');
   const totalPend=pend.reduce((s,r)=>s+(+r.pendiente||0),0);
-  const rows=_apData.map(r=>`<tr>
-    <td>${r.id}</td><td>${r.proveedor||'—'}</td><td>${r.nro_factura||'—'}</td>
-    <td>${r.categoria||'—'}</td><td>${dateLabel(r.fecha_factura)}</td><td>${dateLabel(r.fecha_vto)}</td>
-    <td class="td-num">${fmt(r.base_imponible)}</td><td class="td-num">${fmt(r.iva)}</td>
-    <td class="td-num">${+r.aranceles>0?fmt(r.aranceles):'—'}</td>
-    <td class="td-num">${fmt(r.total)}</td><td class="td-num ${r.pendiente>0?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
-    <td>${statusBadge(isVencido(r.fecha_vto,r.estado)?'Vencido':r.estado)}</td>
-    <td><button class="btn btn-danger" onclick="deleteAP('${r.id}')">✕</button></td>
-  </tr>`).join('');
+  const rows=_apData.map(r=>{
+    const est=isVencido(r.fecha_vto,r.estado)?'Vencido':r.estado;
+    return `<tr data-q="${(r.proveedor||'').toLowerCase()} ${(r.nro_factura||'').toLowerCase()} ${(r.categoria||'').toLowerCase()}"
+      data-proveedor="${r.proveedor||''}" data-categoria="${r.categoria||''}" data-estado="${est}">
+      <td>${r.id}</td><td>${r.proveedor||'—'}</td><td>${r.nro_factura||'—'}</td>
+      <td>${r.categoria||'—'}</td><td>${dateLabel(r.fecha_factura)}</td><td>${dateLabel(r.fecha_vto)}</td>
+      <td class="td-num">${fmt(r.base_imponible)}</td><td class="td-num">${fmt(r.iva)}</td>
+      <td class="td-num">${+r.aranceles>0?fmt(r.aranceles):'—'}</td>
+      <td class="td-num">${fmt(r.total)}</td><td class="td-num ${r.pendiente>0?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
+      <td>${statusBadge(est)}</td>
+      <td><button class="btn btn-danger" onclick="deleteAP('${r.id}')">✕</button></td>
+    </tr>`;}).join('');
+  const proveedores=[...new Set(_apData.map(r=>r.proveedor).filter(Boolean))].sort();
+  const cats=[...new Set(_apData.map(r=>r.categoria).filter(Boolean))].sort();
+  const estados=['Pendiente','Pagado','Vencido','Cancelado'];
   return `<div class="kpi-row" style="grid-template-columns:repeat(3,auto);justify-content:start">
     <div class="kpi-card"><div class="kpi-label">Total pendiente</div><div class="kpi-value td-amt-neg">${fmt(totalPend)}</div></div>
     <div class="kpi-card"><div class="kpi-label">Facturas pendientes</div><div class="kpi-value">${pend.length}</div></div>
   </div>
   <div class="toolbar">
-    <div class="toolbar-left">
-      <input class="search-box" placeholder="Buscar proveedor..." oninput="filterAP(this.value)">
-      <select class="filter-sel" onchange="filterAPEstado(this.value)"><option value="">Todos estados</option>${(_apMeta.estados||[]).map(e=>`<option>${e}</option>`).join('')}</select>
+    <div class="toolbar-left" style="flex-wrap:wrap;gap:6px">
+      <input class="search-box" placeholder="Buscar..." oninput="_apF.q=this.value;applyAPF()" style="width:160px">
+      <select class="filter-sel" onchange="_apF.proveedor=this.value;applyAPF()">
+        <option value="">Todos proveedores</option>${proveedores.map(p=>`<option>${p}</option>`).join('')}
+      </select>
+      <select class="filter-sel" onchange="_apF.categoria=this.value;applyAPF()">
+        <option value="">Todas categorías</option>${cats.map(c=>`<option>${c}</option>`).join('')}
+      </select>
+      <select class="filter-sel" onchange="_apF.estado=this.value;applyAPF()">
+        <option value="">Todos estados</option>${estados.map(e=>`<option>${e}</option>`).join('')}
+      </select>
     </div>
     <div style="display:flex;gap:8px">
       <button class="btn btn-ghost" onclick="downloadXLS(_apData,'pagos')">⬇ XLS</button>
@@ -585,6 +626,15 @@ function renderAPTab(){
     <thead><tr><th>#</th><th>Proveedor</th><th>Factura</th><th>Categoría</th><th>F.Factura</th><th>F.Vto</th><th class="td-num">Base Imp.</th><th class="td-num">IVA</th><th class="td-num">Aranceles</th><th class="td-num">Total</th><th class="td-num">Pendiente</th><th>Estado</th><th></th></tr></thead>
     <tbody id="tbody-ap">${rows}</tbody>
   </table></div>`;
+}
+function applyAPF(){
+  document.querySelectorAll('#tbody-ap tr').forEach(r=>{
+    const show=(!_apF.q||r.dataset.q.includes(_apF.q.toLowerCase()))
+      &&(!_apF.proveedor||r.dataset.proveedor===_apF.proveedor)
+      &&(!_apF.categoria||r.dataset.categoria===_apF.categoria)
+      &&(!_apF.estado||r.dataset.estado===_apF.estado);
+    r.style.display=show?'':'none';
+  });
 }
 function renderConfTab(){
   const pend=_confData.filter(r=>r.estado==='Pendiente');
@@ -612,11 +662,6 @@ function renderConfTab(){
   </table></div>`;
 }
 
-// AR filters
-function filterAR(q){ document.querySelectorAll('#tbody-ar tr').forEach(r=>{ r.style.display=r.textContent.toLowerCase().includes(q.toLowerCase())?'':'none'; }); }
-function filterAREstado(e){ document.querySelectorAll('#tbody-ar tr').forEach(r=>{ r.style.display=(!e||r.cells[10]?.textContent.includes(e))?'':'none'; }); }
-function filterAP(q){ document.querySelectorAll('#tbody-ap tr').forEach(r=>{ r.style.display=r.textContent.toLowerCase().includes(q.toLowerCase())?'':'none'; }); }
-function filterAPEstado(e){ document.querySelectorAll('#tbody-ap tr').forEach(r=>{ r.style.display=(!e||r.cells[10]?.textContent.includes(e))?'':'none'; }); }
 
 // CRUD AR
 async function deleteAR(id){ if(!confirm('¿Eliminar?')) return; await api.del('/api/ar/'+id); _arData=_arData.filter(r=>r.id!=id); document.getElementById('tab-ar').innerHTML=renderARTab(); }
