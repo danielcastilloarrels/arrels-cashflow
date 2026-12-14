@@ -153,7 +153,15 @@ def load_ap()    -> pd.DataFrame: return _load("payables",    AP_COLS)
 def load_conf()  -> pd.DataFrame: return _load("confirming",  CONF_COLS)
 def load_bank()  -> pd.DataFrame: return _load("bancos",      BANK_COLS)
 def load_proj()  -> pd.DataFrame: return _load("proyectos",   PROJ_COLS)
-def load_flows() -> pd.DataFrame: return _load("flujos",      FLOW_COLS)
+
+def load_flows() -> pd.DataFrame:
+    df = _load("flujos", FLOW_COLS)
+    # Normalize semana to YYYY-MM-DD regardless of how Google Sheets stored it
+    # (Sheets may auto-format date strings as "DD/MM/YYYY" or serial numbers)
+    if not df.empty and "semana" in df.columns:
+        normalized = pd.to_datetime(df["semana"], errors="coerce", dayfirst=True).dt.strftime("%Y-%m-%d")
+        df["semana"] = normalized.where(normalized.notna(), df["semana"])
+    return df
 
 def save_ar(df):    _save("receivables", df)
 def save_ap(df):    _save("payables",    df)

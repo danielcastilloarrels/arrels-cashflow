@@ -878,8 +878,30 @@ function toMondayISO(dateStr){
   return d.toISOString().slice(0,10); // always YYYY-MM-DD UTC
 }
 
+// Normalize a semana value to YYYY-MM-DD regardless of GSheets format
+function normalizeSemana(s){
+  if(!s && s!==0) return '';
+  const str=String(s).trim();
+  // Already ISO
+  if(/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0,10);
+  // DD/MM/YYYY or D/M/YYYY
+  const dmy=str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+  if(dmy) return toMondayISO(`${dmy[3]}-${dmy[2].padStart(2,'0')}-${dmy[1].padStart(2,'0')}`);
+  // MM/DD/YYYY
+  const mdy=str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+  if(mdy) return toMondayISO(`${mdy[3].length===2?'20'+mdy[3]:mdy[3]}-${mdy[1].padStart(2,'0')}-${mdy[2].padStart(2,'0')}`);
+  // Excel serial number
+  if(/^\d+$/.test(str)){
+    const d=new Date(Math.round((+str-25569)*86400*1000));
+    return toMondayISO(d.toISOString().slice(0,10));
+  }
+  return str;
+}
+
 function renderEscenarios(){
-  const {base=[],proyectos=[],flujos=[]}=_scenData;
+  const {base=[],proyectos=[]}=_scenData;
+  // Normalize all flujo semana values before any comparison
+  const flujos=(_scenData.flujos||[]).map(f=>({...f,semana:normalizeSemana(f.semana)}));
 
   // ── Project selector sidebar ───────────────────────────────────────────────
   const projList=proyectos.length ? proyectos.map((p,i)=>{
@@ -981,7 +1003,7 @@ function renderEscenarios(){
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px">
         <div>
           <div class="section-title" style="margin-bottom:2px">Neto semanal — Base vs Proyectos</div>
-          <div style="font-size:11px;color:var(--gray)">Barras = flujo semanal (eje izq.) · Líneas = posición acumulada (eje dcha.)</div>
+          <div style="font-size:11px;color:var(--gray)">Barras = flujo semanal (eje izq.) · Líneas = posición acumulada (eje dcha.) · Forecast: ${base.length>0?`${base[0].semana} → ${base[base.length-1].semana}`:'—'} · Semanas con datos de proyecto: ${flujos.length>0?[...new Set(flujos.map(f=>f.semana))].sort().join(', '):'ninguna'}</div>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:60%">${toggleChips}</div>
       </div>
@@ -1096,10 +1118,10 @@ async function deleteProyecto(id){
   renderEscenarios();
 }
 function openAddFlujo(projId,projName){
-  // Default semana = this monday
-  const today=new Date(); const day=today.getDay(); const diff=day===0?-6:1-day;
-  today.setDate(today.getDate()+diff);
-  const defSemana=today.toISOString().slice(0,10);
+  // Default semana = this monday using LOCAL date (avoid UTC day-shift)
+  const now=new Date();
+  const localStr=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+  const defSemana=toMondayISO(localStr);
   openModal(`Nueva semana — ${projName}`,`<form onsubmit="submitFlujo(event)">
     <input type="hidden" name="proyecto_id" value="${projId}">
     <div class="form-row single"><div class="form-group">
