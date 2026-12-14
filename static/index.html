@@ -861,17 +861,21 @@ pages.escenarios=async()=>{
   const res=await api.get('/api/escenarios');
   _scenData=res;
   // default: all projects enabled
-  _scenEnabled=new Set((res.proyectos||[]).map(p=>p.id));
+  _scenEnabled=new Set((res.proyectos||[]).map(p=>String(p.id)));
   renderEscenarios();
 };
 
 // Snap any date string to Monday of that week (YYYY-MM-DD)
 function toMondayISO(dateStr){
   if(!dateStr) return '';
-  const d=new Date(dateStr+'T00:00:00');
-  const day=d.getDay(); const diff=day===0?-6:1-day;
-  d.setDate(d.getDate()+diff);
-  return d.toISOString().slice(0,10);
+  // Parse as UTC to avoid local-timezone day shift
+  const parts=String(dateStr).split('-');
+  if(parts.length<3) return '';
+  const d=new Date(Date.UTC(+parts[0],+parts[1]-1,+parts[2]));
+  if(isNaN(d.getTime())) return '';
+  const day=d.getUTCDay(); const diff=day===0?-6:1-day;
+  d.setUTCDate(d.getUTCDate()+diff);
+  return d.toISOString().slice(0,10); // always YYYY-MM-DD UTC
 }
 
 function renderEscenarios(){
@@ -880,7 +884,7 @@ function renderEscenarios(){
   // ── Project selector sidebar ───────────────────────────────────────────────
   const projList=proyectos.length ? proyectos.map((p,i)=>{
     const col=p.color||PROJ_COLORS[i%PROJ_COLORS.length];
-    const checked=_scenEnabled.has(p.id)?'checked':'';
+    const checked=_scenEnabled.has(String(p.id))?'checked':'';
     return `<div class="escenario-proj-item">
       <div style="display:flex;align-items:center;gap:10px">
         <input type="checkbox" ${checked} onchange="toggleScen('${p.id}',this.checked)" style="width:16px;height:16px;accent-color:${col}">
@@ -901,9 +905,9 @@ function renderEscenarios(){
   // Delta from enabled projects per week
   const projDelta=base.map(w=>{
     return proyectos
-      .filter(p=>_scenEnabled.has(p.id))
+      .filter(p=>_scenEnabled.has(String(p.id)))
       .reduce((sum,p)=>{
-        const wf=flujos.filter(f=>f.proyecto_id===p.id && f.semana===w.semana);
+        const wf=flujos.filter(f=>String(f.proyecto_id)===String(p.id) && f.semana===w.semana);
         return sum + wf.reduce((s,f)=>s+(+f.ingresos||0)-(+f.gastos||0),0);
       },0);
   });
@@ -917,7 +921,7 @@ function renderEscenarios(){
   // ── Per-project tables (2.4) ───────────────────────────────────────────────
   const projTables=proyectos.map((p,i)=>{
     const col=p.color||PROJ_COLORS[i%PROJ_COLORS.length];
-    const pf=flujos.filter(f=>f.proyecto_id===p.id).sort((a,b)=>a.semana<b.semana?-1:1);
+    const pf=flujos.filter(f=>String(f.proyecto_id)===String(p.id)).sort((a,b)=>a.semana<b.semana?-1:1);
     if(!pf.length) return `<div class="card" style="padding:16px 20px;margin-bottom:16px">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
         <div class="proj-dot" style="background:${col}"></div>
@@ -959,7 +963,7 @@ function renderEscenarios(){
   // ── Toggle chips (built before innerHTML) ─────────────────────────────────
   const toggleChips = proyectos.length ? proyectos.map((p,i)=>{
     const col=p.color||PROJ_COLORS[i%PROJ_COLORS.length];
-    const ena=_scenEnabled.has(p.id);
+    const ena=_scenEnabled.has(String(p.id));
     return `<button onclick="toggleScen('${p.id}',${!ena})" style="
       display:inline-flex;align-items:center;gap:5px;padding:5px 14px;border-radius:20px;
       border:2px solid ${col};background:${ena?col:'transparent'};
@@ -1042,11 +1046,11 @@ function renderProyectosResumen(){
   if(!proyectos.length) return '<div class="empty">Sin proyectos</div>';
   const rows=proyectos.map((p,i)=>{
     const col=p.color||PROJ_COLORS[i%PROJ_COLORS.length];
-    const pf=flujos.filter(f=>f.proyecto_id===p.id);
+    const pf=flujos.filter(f=>String(f.proyecto_id)===String(p.id));
     const ing=pf.reduce((s,r)=>s+(+r.ingresos||0),0);
     const gas=pf.reduce((s,r)=>s+(+r.gastos||0),0);
     const net=ing-gas;
-    const ena=_scenEnabled.has(p.id);
+    const ena=_scenEnabled.has(String(p.id));
     return `<tr>
       <td><span class="proj-dot" style="background:${col};display:inline-block"></span> ${p.nombre}</td>
       <td class="td-num td-amt-pos">${fmt(ing)}</td>
@@ -1062,7 +1066,7 @@ function renderProyectosResumen(){
 }
 
 function toggleScen(projId, enabled){
-  if(enabled) _scenEnabled.add(projId); else _scenEnabled.delete(projId);
+  if(enabled) _scenEnabled.add(String(projId)); else _scenEnabled.delete(String(projId));
   renderEscenarios();
 }
 
@@ -1080,7 +1084,7 @@ async function submitProyecto(e){
   row.activo='Sí';
   const res=await api.post('/api/escenarios/proyecto',row);
   _scenData.proyectos=res.data;
-  _scenEnabled.add(res.data[res.data.length-1]?.id);
+  _scenEnabled.add(String(res.data[res.data.length-1]?.id));
   closeModal(); renderEscenarios();
 }
 async function deleteProyecto(id){
@@ -1088,7 +1092,7 @@ async function deleteProyecto(id){
   await api.del('/api/escenarios/proyecto/'+id);
   _scenData.proyectos=_scenData.proyectos.filter(p=>p.id!=id);
   _scenData.flujos=_scenData.flujos.filter(f=>f.proyecto_id!=id);
-  _scenEnabled.delete(id);
+  _scenEnabled.delete(String(id));
   renderEscenarios();
 }
 function openAddFlujo(projId,projName){
@@ -1254,7 +1258,7 @@ async function submitImportProyecto(e){
   const res=await api.post('/api/escenarios/proyecto',row);
   _scenData.proyectos=res.data;
   const newProj=res.data[res.data.length-1];
-  _scenEnabled.add(newProj.id);
+  _scenEnabled.add(String(newProj.id));
 
   // 2. Create all flujos
   for(const f of _projXlsData){
