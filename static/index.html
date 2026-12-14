@@ -429,7 +429,7 @@ pages.dashboard=async()=>{
       <div class="section-title">Posición de caja por semana · saldo bancos + neto acumulado</div>
       <div class="forecast-row">${chips}</div>
     </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px">
       <div class="card chart-card">
         <div class="section-title">AR — próximos cobros por semana</div>
         <div class="chart-wrap"><canvas id="chart-cobros"></canvas></div>
@@ -437,6 +437,10 @@ pages.dashboard=async()=>{
       <div class="card chart-card">
         <div class="section-title">AP — próximos pagos por semana</div>
         <div class="chart-wrap"><canvas id="chart-pagos"></canvas></div>
+      </div>
+      <div class="card chart-card">
+        <div class="section-title">Confirming — vencimientos por semana</div>
+        <div class="chart-wrap"><canvas id="chart-conf"></canvas></div>
       </div>
     </div>`;
 
@@ -495,6 +499,12 @@ pages.dashboard=async()=>{
   // Chart: Pagos
   const pagosCtx=document.getElementById('chart-pagos').getContext('2d');
   new Chart(pagosCtx,{type:'bar',data:{labels:fc.map(w=>w.label),datasets:[{label:'Pagos',data:fc.map(w=>w.pagos),backgroundColor:'rgba(37,99,235,.7)',borderRadius:3}]},
+    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
+      scales:{y:{ticks:{callback:v=>fmt(v)},grid:{color:'#f3f4f6'}},x:{grid:{display:false}}}}});
+
+  // Chart: Confirming
+  const confCtx=document.getElementById('chart-conf').getContext('2d');
+  new Chart(confCtx,{type:'bar',data:{labels:fc.map(w=>w.label),datasets:[{label:'Confirming',data:fc.map(w=>w.confirming),backgroundColor:'rgba(217,119,6,.7)',borderRadius:3}]},
     options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
       scales:{y:{ticks:{callback:v=>fmt(v)},grid:{color:'#f3f4f6'}},x:{grid:{display:false}}}}});
 };
