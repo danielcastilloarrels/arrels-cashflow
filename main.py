@@ -224,6 +224,22 @@ async def delete_banco(row_id: str):
     save_bank(df)
     return {"ok": True}
 
+@app.post("/api/bancos/import")
+async def import_bancos(request: Request):
+    body = await request.json()
+    rows = body.get("rows", [])
+    df = load_bank()
+    next_id = int(_next_id(df)) if not df.empty else 1
+    new_rows = []
+    for r in rows:
+        r["id"] = str(next_id)
+        next_id += 1
+        new_rows.append(r)
+    if new_rows:
+        df = pd.concat([df, pd.DataFrame(new_rows)], ignore_index=True)
+        save_bank(df)
+    return {"ok": True, "data": df_to_records(df)}
+
 # ── IVA ───────────────────────────────────────────────────────────────────────
 @app.get("/api/iva")
 async def get_iva():

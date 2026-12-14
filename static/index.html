@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ARRELS · Cash Flow</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
 /* ── RESET & BASE ─────────────────────────────────────────────────────────── */
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -723,8 +725,12 @@ function renderBancos(){
   document.getElementById('page-content').innerHTML=`
     <div class="page-top"><h1 class="page-title">Bancos</h1></div>
     <div class="banco-cards">${cards}</div>
-    <div class="toolbar"><div class="toolbar-left"></div>
-      <button class="btn btn-primary" onclick="openBancoForm()">+ Nuevo movimiento</button>
+    <input type="file" id="extracto-input" accept=".csv,.xlsx,.xls" style="display:none" onchange="handleExtracto(this)">
+  <div class="toolbar"><div class="toolbar-left"></div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-ghost" onclick="document.getElementById('extracto-input').click()">📥 Importar extracto</button>
+        <button class="btn btn-primary" onclick="openBancoForm()">+ Nuevo movimiento</button>
+      </div>
     </div>
     <div class="tbl-wrap"><table>
       <thead><tr><th>Cuenta</th><th>Fecha</th><th>Concepto</th><th>Categoría</th><th class="td-num">Entrada</th><th class="td-num">Salida</th><th class="td-num">Saldo</th><th></th></tr></thead>
@@ -915,6 +921,135 @@ async function submitFlujo(e){
   _scenData.flujos=res.data; closeModal(); renderEscenarios();
 }
 async function deleteFlujo(id){ await api.del('/api/escenarios/flujo/'+id); _scenData.flujos=_scenData.flujos.filter(f=>f.id!=id); renderEscenarios(); }
+
+// ── IMPORTAR EXTRACTO BANCARIO ────────────────────────────────────────────────
+let _extractoRows = [];
+
+function handleExtracto(input) {
+  const file = input.files[0];
+  if (!file) return;
+  input.value = ''; // reset for re-upload
+
+  const ext = file.name.split('.').pop().toLowerCase();
+
+  if (ext === 'csv') {
+    Papa.parse(file, {
+      header: true, skipEmptyLines: true,
+      complete: r => showExtractoPreview(r.data, file.name),
+    });
+  } else {
+    const reader = new FileReader();
+    reader.onload = e => {
+      const wb = XLSX.read(new Uint8Array(e.target.result), {type:'array'});
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const data = XLSX.utils.sheet_to_json(ws, {defval:''});
+      showExtractoPreview(data, file.name);
+    };
+    reader.readAsArrayBuffer(file);
+  }
+}
+
+function detectCol(headers, candidates) {
+  for (const c of candidates) {
+    const found = headers.find(h => h.toLowerCase().includes(c.toLowerCase()));
+    if (found) return found;
+  }
+  return null;
+}
+
+function showExtractoPreview(raw, filename) {
+  if (!raw.length) { alert('El archivo está vacío o no se pudo leer.'); return; }
+  const headers = Object.keys(raw[0]);
+
+  // Auto-detect columns from common Spanish bank formats
+  const colFecha    = detectCol(headers, ['fecha','date','f.valor','fvalor']);
+  const colConcepto = detectCol(headers, ['concepto','descripci','movimiento','detalle','observ']);
+  const colImporte  = detectCol(headers, ['importe','cantidad','amount']);
+  const colEntrada  = detectCol(headers, ['entrada','abono','haber','ingreso','credit']);
+  const colSalida   = detectCol(headers, ['salida','cargo','debe','debit','pago']);
+  const colSaldo    = detectCol(headers, ['saldo','balance']);
+
+  const cuentas = (_bankMeta.cuentas || ['Sabadell','Bankinter 1','Bankinter 2']);
+  const cuentaOpts = cuentas.map(c=>`<option>${c}</option>`).join('');
+
+  const colOpts = ['— no usar —', ...headers].map(h=>`<option>${h}</option>`).join('');
+  const selVal  = (detected, hdr) => detected ? `value="${detected}"` : '';
+
+  openModal(`Importar extracto — ${filename}`, `
+    <div style="font-size:12px;color:var(--gray);margin-bottom:16px">${raw.length} filas detectadas. Mapea las columnas del archivo.</div>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Cuenta bancaria</label>
+        <select class="form-input" id="imp-cuenta">${cuentaOpts}</select></div>
+      <div></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Columna Fecha</label>
+        <select class="form-input" id="imp-fecha">${['— no usar —',...headers].map(h=>`<option${h===colFecha?' selected':''}>${h}</option>`).join('')}</select></div>
+      <div class="form-group"><label class="form-label">Columna Concepto</label>
+        <select class="form-input" id="imp-concepto">${['— no usar —',...headers].map(h=>`<option${h===colConcepto?' selected':''}>${h}</option>`).join('')}</select></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Columna Entrada (abono)</label>
+        <select class="form-input" id="imp-entrada">${['— no usar —',...headers].map(h=>`<option${h===colEntrada?' selected':''}>${h}</option>`).join('')}</select></div>
+      <div class="form-group"><label class="form-label">Columna Salida (cargo)</label>
+        <select class="form-input" id="imp-salida">${['— no usar —',...headers].map(h=>`<option${h===colSalida?' selected':''}>${h}</option>`).join('')}</select></div>
+    </div>
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Columna Importe (si entrada+salida juntos)</label>
+        <select class="form-input" id="imp-importe">${['— no usar —',...headers].map(h=>`<option${h===colImporte?' selected':''}>${h}</option>`).join('')}</select></div>
+      <div class="form-group"><label class="form-label">Columna Saldo</label>
+        <select class="form-input" id="imp-saldo">${['— no usar —',...headers].map(h=>`<option${h===colSaldo?' selected':''}>${h}</option>`).join('')}</select></div>
+    </div>
+    <div class="form-actions">
+      <button type="button" class="btn btn-ghost" onclick="closeModal()">Cancelar</button>
+      <button type="button" class="btn btn-primary" onclick="confirmImport(${JSON.stringify(raw).replace(/</g,'&lt;')})">Importar ${raw.length} movimientos</button>
+    </div>`);
+
+  // Store raw for use in confirmImport
+  _extractoRows = raw;
+}
+
+async function confirmImport(raw) {
+  const cuenta   = document.getElementById('imp-cuenta').value;
+  const cFecha   = document.getElementById('imp-fecha').value;
+  const cConc    = document.getElementById('imp-concepto').value;
+  const cEntrada = document.getElementById('imp-entrada').value;
+  const cSalida  = document.getElementById('imp-salida').value;
+  const cImporte = document.getElementById('imp-importe').value;
+  const cSaldo   = document.getElementById('imp-saldo').value;
+
+  const parseNum = v => {
+    if (!v && v!==0) return 0;
+    const s = String(v).replace(/\./g,'').replace(',','.').replace(/[^0-9.\-]/g,'');
+    return parseFloat(s) || 0;
+  };
+
+  const rows = _extractoRows.map(r => {
+    let entrada = cEntrada !== '— no usar —' ? parseNum(r[cEntrada]) : 0;
+    let salida  = cSalida  !== '— no usar —' ? parseNum(r[cSalida])  : 0;
+    if (cImporte !== '— no usar —') {
+      const imp = parseNum(r[cImporte]);
+      if (imp >= 0) entrada = imp; else salida = Math.abs(imp);
+    }
+    return {
+      cuenta,
+      fecha:    cFecha   !== '— no usar —' ? r[cFecha]   : '',
+      concepto: cConc    !== '— no usar —' ? r[cConc]    : '',
+      categoria: '',
+      entrada: +entrada.toFixed(2),
+      salida:  +salida.toFixed(2),
+      saldo:   cSaldo !== '— no usar —' ? parseNum(r[cSaldo]) : 0,
+    };
+  }).filter(r => r.fecha || r.concepto);
+
+  closeModal();
+  document.getElementById('page-content').innerHTML = '<div class="loader"><div class="spinner"></div> Importando '+rows.length+' movimientos...</div>';
+
+  const res = await api.post('/api/bancos/import', {rows});
+  _bankData = res.data;
+  renderBancos();
+  loadSidebar();
+}
 </script>
 </body>
 </html>
