@@ -392,16 +392,6 @@ pages.dashboard=async()=>{
       </div>
     </div>`;
 
-  const chips=fc.map((w,i)=>{
-    const isToday=i===0;
-    return `<div class="forecast-chip${isToday?' today-chip':''}">
-      ${isToday?'<div class="fc-today-label">Hoy</div>':''}
-      <div class="fc-label">${w.label}</div>
-      <div class="fc-date">${dateLabel(w.semana)}</div>
-      <div class="fc-neto ${w.neto>=0?'pos':'neg'}">${fmtSign(w.neto)}</div>
-      <div class="fc-acum">${fmt(w.acumulado)}</div>
-    </div>`;
-  }).join('');
 
   const html=`
     <div class="page-top">
@@ -424,10 +414,6 @@ pages.dashboard=async()=>{
         </div>
       </div>
       <div style="height:220px"><canvas id="chart-neto"></canvas></div>
-    </div>
-    <div class="card" style="padding:16px 20px;margin-bottom:20px">
-      <div class="section-title">Posición de caja por semana · saldo bancos + neto acumulado</div>
-      <div class="forecast-row">${chips}</div>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px">
       <div class="card chart-card">
