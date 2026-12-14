@@ -878,24 +878,29 @@ function toMondayISO(dateStr){
   return d.toISOString().slice(0,10); // always YYYY-MM-DD UTC
 }
 
-// Normalize a semana value to YYYY-MM-DD regardless of GSheets format
+// Normalize a semana value to its Monday (YYYY-MM-DD).
+// Rule: Sunday → NEXT Monday (timezone-bug correction: UTC-stored Sundays were Spain Mondays).
+//       Tue–Sat → PREVIOUS Monday (normal week-snap).
 function normalizeSemana(s){
   if(!s && s!==0) return '';
   const str=String(s).trim();
-  // Already ISO
-  if(/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0,10);
-  // DD/MM/YYYY or D/M/YYYY
-  const dmy=str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
-  if(dmy) return toMondayISO(`${dmy[3]}-${dmy[2].padStart(2,'0')}-${dmy[1].padStart(2,'0')}`);
-  // MM/DD/YYYY
-  const mdy=str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
-  if(mdy) return toMondayISO(`${mdy[3].length===2?'20'+mdy[3]:mdy[3]}-${mdy[1].padStart(2,'0')}-${mdy[2].padStart(2,'0')}`);
-  // Excel serial number
-  if(/^\d+$/.test(str)){
-    const d=new Date(Math.round((+str-25569)*86400*1000));
-    return toMondayISO(d.toISOString().slice(0,10));
+  let isoDate='';
+  if(/^\d{4}-\d{2}-\d{2}/.test(str))                    isoDate=str.slice(0,10);
+  else{
+    const dmy=str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+    if(dmy) isoDate=`${dmy[3]}-${dmy[2].padStart(2,'0')}-${dmy[1].padStart(2,'0')}`;
+    else if(/^\d+$/.test(str)){
+      const d=new Date(Math.round((+str-25569)*86400*1000));
+      isoDate=d.toISOString().slice(0,10);
+    }
   }
-  return str;
+  if(!isoDate) return str;
+  const parts=isoDate.split('-');
+  const d=new Date(Date.UTC(+parts[0],+parts[1]-1,+parts[2]));
+  const day=d.getUTCDay(); // 0=Sun,1=Mon,...,6=Sat
+  if(day===0)      d.setUTCDate(d.getUTCDate()+1);        // Sunday  → next Monday
+  else if(day!==1) d.setUTCDate(d.getUTCDate()-(day-1));  // Tue–Sat → previous Monday
+  return d.toISOString().slice(0,10);
 }
 
 function renderEscenarios(){
