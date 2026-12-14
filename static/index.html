@@ -269,17 +269,23 @@ label.form-label{font-size:11.5px;font-weight:600;color:#374151}
 
 <script>
 // ── UTILS ─────────────────────────────────────────────────────────────────────
+function _numFmt(n, dec){
+  // Locale-independent: thousands sep = '.', decimal sep = ','
+  const abs=Math.abs(+n);
+  const fixed=abs.toFixed(dec);
+  const [int,frac]=fixed.split('.');
+  const intFmt=int.replace(/\B(?=(\d{3})+(?!\d))/g,'.');
+  return dec>0 ? intFmt+','+frac : intFmt;
+}
 const fmt = (n, dec=0) => {
   if(n==null||n===''||isNaN(+n)) return '—';
   const v=+n;
-  const s = Math.abs(v).toLocaleString('es-ES',{minimumFractionDigits:dec,maximumFractionDigits:dec});
-  return (v<0?'-':'')+s+' €';
+  return (v<0?'-':'')+_numFmt(v,dec)+' €';
 };
 const fmtSign = n => {
   if(n==null||n===''||isNaN(+n)) return '—';
   const v=+n;
-  const s = Math.abs(v).toLocaleString('es-ES',{minimumFractionDigits:0,maximumFractionDigits:0});
-  return (v>=0?'+':'-')+s+' €';
+  return (v>=0?'+':'-')+_numFmt(v,0)+' €';
 };
 const dateLabel = s => {
   if(!s) return '';
@@ -560,6 +566,7 @@ function renderAPTab(){
     <td>${r.id}</td><td>${r.proveedor||'—'}</td><td>${r.nro_factura||'—'}</td>
     <td>${r.categoria||'—'}</td><td>${dateLabel(r.fecha_factura)}</td><td>${dateLabel(r.fecha_vto)}</td>
     <td class="td-num">${fmt(r.base_imponible)}</td><td class="td-num">${fmt(r.iva)}</td>
+    <td class="td-num">${+r.aranceles>0?fmt(r.aranceles):'—'}</td>
     <td class="td-num">${fmt(r.total)}</td><td class="td-num ${r.pendiente>0?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
     <td>${statusBadge(isVencido(r.fecha_vto,r.estado)?'Vencido':r.estado)}</td>
     <td><button class="btn btn-danger" onclick="deleteAP('${r.id}')">✕</button></td>
@@ -579,7 +586,7 @@ function renderAPTab(){
     </div>
   </div>
   <div class="tbl-wrap"><table id="tbl-ap">
-    <thead><tr><th>#</th><th>Proveedor</th><th>Factura</th><th>Categoría</th><th>F.Factura</th><th>F.Vto</th><th class="td-num">Base Imp.</th><th class="td-num">IVA</th><th class="td-num">Total</th><th class="td-num">Pendiente</th><th>Estado</th><th></th></tr></thead>
+    <thead><tr><th>#</th><th>Proveedor</th><th>Factura</th><th>Categoría</th><th>F.Factura</th><th>F.Vto</th><th class="td-num">Base Imp.</th><th class="td-num">IVA</th><th class="td-num">Aranceles</th><th class="td-num">Total</th><th class="td-num">Pendiente</th><th>Estado</th><th></th></tr></thead>
     <tbody id="tbody-ap">${rows}</tbody>
   </table></div>`;
 }
