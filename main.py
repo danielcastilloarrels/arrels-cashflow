@@ -134,7 +134,7 @@ async def post_ar(request: Request):
 @app.delete("/api/ar/{row_id}")
 async def delete_ar(row_id: str):
     df = load_ar()
-    df = df[df["id"] != row_id]
+    df = df[df["id"].astype(str) != row_id]
     save_ar(df)
     return {"ok": True}
 
@@ -142,7 +142,7 @@ async def delete_ar(row_id: str):
 async def put_ar(row_id: str, request: Request):
     body = await request.json()
     df = load_ar()
-    idx = df[df["id"] == row_id].index
+    idx = df[df["id"].astype(str) == row_id].index
     if idx.empty:
         raise HTTPException(404, "Row not found")
     for k, v in body.items():
@@ -171,7 +171,7 @@ async def post_ap(request: Request):
 @app.delete("/api/ap/{row_id}")
 async def delete_ap(row_id: str):
     df = load_ap()
-    df = df[df["id"] != row_id]
+    df = df[df["id"].astype(str) != row_id]
     save_ap(df)
     return {"ok": True}
 
@@ -179,7 +179,7 @@ async def delete_ap(row_id: str):
 async def put_ap(row_id: str, request: Request):
     body = await request.json()
     df = load_ap()
-    idx = df[df["id"] == row_id].index
+    idx = df[df["id"].astype(str) == row_id].index
     if idx.empty:
         raise HTTPException(404, "Row not found")
     for k, v in body.items():
@@ -202,7 +202,7 @@ async def post_conf(request: Request):
 @app.delete("/api/conf/{row_id}")
 async def delete_conf(row_id: str):
     df = load_conf()
-    df = df[df["id"] != row_id]
+    df = df[df["id"].astype(str) != row_id]
     save_conf(df)
     return {"ok": True}
 
@@ -220,7 +220,7 @@ async def post_banco(request: Request):
 @app.delete("/api/bancos/{row_id}")
 async def delete_banco(row_id: str):
     df = load_bank()
-    df = df[df["id"] != row_id]
+    df = df[df["id"].astype(str) != row_id]
     save_bank(df)
     return {"ok": True}
 
@@ -295,8 +295,12 @@ async def add_proyecto(request: Request):
 @app.delete("/api/escenarios/proyecto/{proj_id}")
 async def del_proyecto(proj_id: str):
     df = load_proj()
-    df = df[df["id"] != proj_id]
+    df = df[df["id"].astype(str) != proj_id]
+    # Also delete all flujos for this project
+    flows = load_flows()
+    flows = flows[flows["proyecto_id"].astype(str) != proj_id]
     save_proj(df)
+    save_flows(flows)
     return {"ok": True}
 
 @app.post("/api/escenarios/flujo")
@@ -308,7 +312,7 @@ async def add_flujo(request: Request):
 @app.delete("/api/escenarios/flujo/{flow_id}")
 async def del_flujo(flow_id: str):
     df = load_flows()
-    df = df[df["id"] != flow_id]
+    df = df[df["id"].astype(str) != flow_id]
     save_flows(df)
     return {"ok": True}
 
