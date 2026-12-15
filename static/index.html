@@ -895,14 +895,16 @@ async function submitConf(e){
 
 // ── FINANCIACIÓN ──────────────────────────────────────────────────────────────
 pages.financiacion=async()=>{
-  const [confRes, dash]=await Promise.all([api.get('/api/conf'), api.get('/api/dashboard')]);
+  const [confRes, dash, cfgRes]=await Promise.all([api.get('/api/conf'), api.get('/api/dashboard'), api.get('/api/config')]);
   const conf=confRes.data;
   const fc=dash.forecast||[];
   const bankTotal=dash.bank_total||0;
+  const confLimit=cfgRes.confirming_limit||150000;
 
+  const enUso=conf.filter(r=>r.estado==='Pendiente').reduce((s,r)=>s+(+r.importe||0),0);
   const pendTotal=conf.filter(r=>r.estado==='Pendiente').reduce((s,r)=>s+(+r.pendiente||0),0);
-  const importeTotal=conf.filter(r=>r.estado==='Pendiente').reduce((s,r)=>s+(+r.importe||0),0);
-  const utilPct=importeTotal>0?Math.round(pendTotal/importeTotal*100):0;
+  const disponible=confLimit-enUso;
+  const utilPct=confLimit>0?Math.round(enUso/confLimit*100):0;
 
   // Vencimientos de confirming agrupados por semana del forecast
   const vencByWeek=fc.map(w=>{
@@ -923,8 +925,13 @@ pages.financiacion=async()=>{
   document.getElementById('page-content').innerHTML=`
     <div class="page-top"><h1 class="page-title">Financiación</h1></div>
     <div class="kpi-row">
-      <div class="kpi-card"><div class="kpi-label">Total confirming</div><div class="kpi-value">${fmt(importeTotal)}</div></div>
-      <div class="kpi-card"><div class="kpi-label">Pendiente de pago</div><div class="kpi-value">${fmt(pendTotal)}</div></div>
+      <div class="kpi-card">
+        <div class="kpi-label">Límite línea confirming</div>
+        <div class="kpi-value">${fmt(confLimit)}</div>
+        <div style="margin-top:6px"><button class="btn btn-sm" onclick="editConfLimit()">Editar</button></div>
+      </div>
+      <div class="kpi-card"><div class="kpi-label">En uso</div><div class="kpi-value">${fmt(enUso)}</div></div>
+      <div class="kpi-card"><div class="kpi-label">Disponible</div><div class="kpi-value ${disponible>=0?'':'neg'}">${fmt(disponible)}</div></div>
       <div class="kpi-card"><div class="kpi-label">% Utilización</div><div class="kpi-value">${utilPct}%</div></div>
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px">
@@ -968,6 +975,16 @@ pages.financiacion=async()=>{
       scales:{y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
         x:{grid:{display:false},ticks:{font:{size:10}}}}}});
 };
+
+async function editConfLimit(){
+  const cur=((await api.get('/api/config')).confirming_limit)||150000;
+  const val=prompt('Límite de la línea de confirming (€):',cur);
+  if(val===null||val.trim()==='') return;
+  const num=parseFloat(val.replace(/[^0-9.]/g,''));
+  if(isNaN(num)||num<=0){alert('Valor no válido');return;}
+  await api.put('/api/config',{confirming_limit:num});
+  navigate('financiacion');
+}
 
 // ── BANCOS ─────────────────────────────────────────────────────────────────────
 let _bankData=[],_bankMeta={},_lastImportIds=[];

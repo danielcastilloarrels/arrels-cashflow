@@ -117,6 +117,11 @@ def init_db():
         id TEXT PRIMARY KEY, mes TEXT DEFAULT '', concepto TEXT DEFAULT '',
         ajuste_cobros REAL DEFAULT 0, ajuste_pagos REAL DEFAULT 0, notas TEXT DEFAULT ''
     );
+    CREATE TABLE IF NOT EXISTS config (
+        key TEXT PRIMARY KEY, value TEXT DEFAULT ''
+    );
+    INSERT INTO config (key, value) VALUES ('confirming_limit', '150000')
+        ON CONFLICT (key) DO NOTHING;
     """
     with _db() as conn:
         with conn.cursor() as cur:
@@ -175,6 +180,21 @@ def _next_id(df: pd.DataFrame) -> str:
     return str(int(ids.max()) + 1) if not ids.empty else "1"
 
 # ── PUBLIC LOAD ───────────────────────────────────────────────────────────────
+def load_config(key: str, default: str = "") -> str:
+    with _db() as conn:
+        with conn.cursor() as cur:
+            cur.execute("SELECT value FROM config WHERE key = %s", (key,))
+            row = cur.fetchone()
+    return row[0] if row else default
+
+def save_config(key: str, value: str):
+    with _db() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO config (key, value) VALUES (%s, %s) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                (key, value)
+            )
+
 def load_ar()           -> pd.DataFrame: return _load("receivables",  AR_COLS)
 def load_ap()           -> pd.DataFrame: return _load("payables",     AP_COLS)
 def load_conf()         -> pd.DataFrame: return _load("confirming",   CONF_COLS)

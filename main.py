@@ -38,6 +38,7 @@ from utils.data import (
     AP_CATEGORIAS, AP_DIAS_VTO, AP_IVA, AP_ESTADOS, AP_AUTORIZACION,
     CONF_ESTADOS, BANK_CUENTAS, init_db,
     load_ar, load_ap, load_conf, load_bank, load_proj, load_flows, load_iva_ajustes,
+    load_config, save_config,
     save_ar, save_ap, save_conf, save_bank, save_proj, save_flows, save_iva_ajustes,
     add_ar_row, add_ap_row, add_conf_row, add_bank_row, add_proj_row, add_flow_row, add_iva_ajuste_row,
     compute_forecast, _parse_date,
@@ -268,6 +269,17 @@ async def put_ap(row_id: str, request: Request):
     return {"ok": True, "data": df_to_records(df)}
 
 # ── CONFIRMING ────────────────────────────────────────────────────────────────
+@app.get("/api/config")
+async def get_config_api():
+    return cached_json({"confirming_limit": float(load_config("confirming_limit", "150000"))})
+
+@app.put("/api/config")
+async def put_config_api(request: Request):
+    body = await request.json()
+    for key, value in body.items():
+        save_config(key, str(value))
+    return {"ok": True}
+
 @app.get("/api/conf")
 async def get_conf():
     return cached_json({"data": df_to_records(load_conf()), "meta": {"estados": CONF_ESTADOS}})
