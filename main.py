@@ -139,13 +139,15 @@ async def dashboard():
     bank  = load_bank()
     fc    = compute_forecast(weeks=14)
 
-    # Posición bancaria
-    bank_total = float(bank["saldo"].sum()) if not bank.empty else 0.0
+    # Posición bancaria — último saldo registrado por cuenta (no suma de filas)
+    bank_total = 0.0
     bank_by_cuenta = {}
     if not bank.empty:
         for cuenta in bank["cuenta"].unique():
             sub = bank[bank["cuenta"] == cuenta]
-            bank_by_cuenta[cuenta] = float(sub["saldo"].iloc[-1]) if not sub.empty else 0.0
+            saldo_cuenta = float(sub["saldo"].iloc[-1]) if not sub.empty else 0.0
+            bank_by_cuenta[cuenta] = saldo_cuenta
+            bank_total += saldo_cuenta
 
     # AR pendiente total
     ar_pend = float(ar.loc[ar["estado"].isin(["Pendiente","Parcialmente cobrado"]), "pendiente"].sum()) if not ar.empty else 0.0
@@ -368,6 +370,38 @@ async def delete_banco(row_id: str):
     save_bank(df)
     return {"ok": True}
 
+@app.put("/api/bancos/saldo")
+async def put_banco_saldo(request: Request):
+    """Upsert el saldo actual de una cuenta (un único registro por cuenta)."""
+    try:
+        body = await request.json()
+        cuenta = str(body.get("cuenta", "")).strip()
+        saldo  = float(body.get("saldo", 0))
+        fecha  = str(body.get("fecha", ""))
+        if not cuenta:
+            raise HTTPException(400, detail="cuenta es obligatoria")
+        df = load_bank()
+        # Eliminar registros anteriores de tipo "Saldo manual" para esta cuenta
+        df = df[~((df["cuenta"] == cuenta) & (df["concepto"] == "Saldo manual"))]
+        new_row = {
+            "id":        str(_next_id(df)),
+            "cuenta":    cuenta,
+            "fecha":     fecha,
+            "concepto":  "Saldo manual",
+            "categoria": "Saldo",
+            "entrada":   "0",
+            "salida":    "0",
+            "saldo":     str(saldo),
+        }
+        df = pd.concat([df, pd.DataFrame([new_row])], ignore_index=True)
+        save_bank(df)
+        return {"ok": True, "data": df_to_records(df), "meta": {"cuentas": BANK_CUENTAS}}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("PUT banco saldo: %s", e)
+        raise HTTPException(500, detail=str(e))
+
 @app.post("/api/bancos/import")
 async def import_bancos(request: Request):
     try:
@@ -442,21 +476,32 @@ async def get_iva():
             months[key]["iva_repercutido"] += float(row.get("ajuste_cobros") or 0)
             months[key]["iva_soportado"]   += float(row.get("ajuste_pagos")  or 0)
 
-    # Rellena meses vacíos: desde el primero con datos (o ene del año actual)
-    # hasta el mes actual + 3 meses hacia adelante, para que nunca falten meses.
+    # Rellena meses vacíos: desde el primero con datos hasta
+    # max(último mes con datos, hoy + 3 meses) — así nunca faltan meses
+    # aunque haya facturas futuras más allá del horizonte de 3 meses.
     today = date.today()
     if months:
-        first_key = sorted(months.keys())[0]
+        keys_sorted = sorted(months.keys())
+        first_key = keys_sorted[0]
+        last_key  = keys_sorted[-1]
         start_yr, start_mo = int(first_key[:4]), int(first_key[5:])
+        last_data_yr, last_data_mo = int(last_key[:4]), int(last_key[5:])
     else:
         start_yr, start_mo = today.year, today.month
+        last_data_yr, last_data_mo = today.year, today.month
 
-    # mes fin = actual + 3
-    end_mo = today.month + 3
-    end_yr = today.year
-    while end_mo > 12:
-        end_mo -= 12
-        end_yr += 1
+    # Mínimo: hoy + 3 meses
+    min_end_mo = today.month + 3
+    min_end_yr = today.year
+    while min_end_mo > 12:
+        min_end_mo -= 12
+        min_end_yr += 1
+
+    # Usar el mayor de los dos
+    if (last_data_yr, last_data_mo) > (min_end_yr, min_end_mo):
+        end_yr, end_mo = last_data_yr, last_data_mo
+    else:
+        end_yr, end_mo = min_end_yr, min_end_mo
 
     yr, mo = start_yr, start_mo
     while (yr, mo) <= (end_yr, end_mo):

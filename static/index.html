@@ -239,8 +239,7 @@ label.form-label{font-size:11.5px;font-weight:600;color:#374151}
   <div class="sb-nav">
     <a href="#dashboard" class="nav-link active" data-page="dashboard"><span class="nav-icon">◈</span> Dashboard</a>
     <a href="#tesoreria" class="nav-link" data-page="tesoreria"><span class="nav-icon">⇄</span> Tesorería</a>
-    <a href="#financiacion" class="nav-link" data-page="financiacion"><span class="nav-icon">≡</span> Financiación</a>
-    <a href="#bancos" class="nav-link" data-page="bancos"><span class="nav-icon">⬡</span> Bancos</a>
+    <a href="#financiacion" class="nav-link" data-page="financiacion"><span class="nav-icon">⬡</span> Financiación</a>
     <a href="#iva" class="nav-link" data-page="iva"><span class="nav-icon">%</span> IVA</a>
     <a href="#escenarios" class="nav-link" data-page="escenarios"><span class="nav-icon">◎</span> Escenarios</a>
   </div>
@@ -1080,12 +1079,12 @@ function applyCFF(){
 // LIMPIAR FILTROS — resetea estado y re-renderiza la pestaña completa
 function clearARF(){ _arF={q:'',cliente:'',categoria:'',estado:'',vtoD:'',vtoH:''}; document.getElementById('tab-ar').innerHTML=renderARTab(); }
 function clearAPF(){ _apF={q:'',proveedor:'',categoria:'',estado:'',vtoD:'',vtoH:''}; document.getElementById('tab-ap').innerHTML=renderAPTab(); }
-function clearCFF(){ _cfF={q:'',proveedor:'',estado:'',vtoD:'',vtoH:''}; document.getElementById('tab-conf').innerHTML=renderConfTab(); }
+function clearCFF(){ _cfF={q:'',proveedor:'',estado:'',vtoD:'',vtoH:''}; _refreshConfTab(); }
 
 // CRUD AR
 async function deleteAR(id){ if(!confirm('¿Eliminar?')) return; await api.del('/api/ar/'+id); _arData=_arData.filter(r=>r.id!=id); document.getElementById('tab-ar').innerHTML=renderARTab(); }
 async function deleteAP(id){ if(!confirm('¿Eliminar?')) return; await api.del('/api/ap/'+id); _apData=_apData.filter(r=>r.id!=id); document.getElementById('tab-ap').innerHTML=renderAPTab(); }
-async function deleteConf(id){ if(!confirm('¿Eliminar?')) return; await api.del('/api/conf/'+id); _confData=_confData.filter(r=>r.id!=id); document.getElementById('tab-conf').innerHTML=renderConfTab(); }
+async function deleteConf(id){ if(!confirm('¿Eliminar?')) return; await api.del('/api/conf/'+id); _confData=_confData.filter(r=>r.id!=id); _refreshConfTab(); }
 
 // ── EDIT HELPERS ──────────────────────────────────────────────────────────────
 const _esc=s=>String(s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
@@ -1212,8 +1211,12 @@ async function saveConf(e,id){
     const res=await api.put('/api/conf/'+id, row);
     if(!res||!res.data) throw new Error(res?.detail||'Error del servidor');
     _confData=res.data; closeModal();
-    document.getElementById('tab-conf').innerHTML=renderConfTab();
+    _refreshConfTab();
   } catch(err){ alert('Error al guardar: '+err.message); }
+}
+function _refreshConfTab(){
+  const el=document.getElementById('tab-conf')||document.getElementById('fin-tab-confirming');
+  if(el) el.innerHTML=renderConfTab();
 }
 
 function openARForm(){
@@ -1315,282 +1318,140 @@ async function submitConf(e){
   if(row.fecha_pago) row.fecha_pago=_dateFromISO(row.fecha_pago);
   const res=await api.post('/api/conf',row);
   _confData=res.data; closeModal();
-  document.getElementById('tab-conf').innerHTML=renderConfTab();
+  _refreshConfTab();
 }
 
-// ── FINANCIACIÓN ──────────────────────────────────────────────────────────────
+// ── FINANCIACIÓN (Saldos bancarios + Confirming) ──────────────────────────────
+let _bankData=[],_bankMeta={};
+let _cfgLimit=150000;
+
+pages.bancos=()=>navigate('financiacion'); // redirect legacy hash
+
 pages.financiacion=async()=>{
-  const [confRes, dash, cfgRes, ivaRes]=await Promise.all([
-    api.get('/api/conf'), api.get('/api/dashboard'), api.get('/api/config'), api.get('/api/iva')
+  const [bankRes, confRes, cfgRes]=await Promise.all([
+    api.get('/api/bancos'), api.get('/api/conf'), api.get('/api/config')
   ]);
-  const conf=confRes.data;
-  const fc=dash.forecast||[];
-  const bankTotal=dash.bank_total||0;
-  const confLimit=cfgRes.confirming_limit||150000;
-  const ivaData=ivaRes.data||[];
+  _bankData=bankRes.data; _bankMeta=bankRes.meta;
+  _confData=confRes.data;
+  _cfgLimit=+(cfgRes.confirming_limit||150000);
+  renderFinanciacion();
+};
 
-  // ── Estado actual confirming ───────────────────────────────────────────────
-  const confPend=conf.filter(r=>r.estado==='Pendiente');
+function renderFinanciacion(){
+  const cuentas=_bankMeta.cuentas||[];
+  const saldoMap={}, fechaMap={};
+  _bankData.forEach(r=>{ if(r.cuenta){ saldoMap[r.cuenta]=+r.saldo||0; fechaMap[r.cuenta]=r.fecha||''; }});
+  const totalSaldo=cuentas.reduce((s,c)=>s+(saldoMap[c]||0),0);
+
+  const saldoCards=cuentas.map(c=>{
+    const s=saldoMap[c]||0;
+    const f=fechaMap[c]?`<div style="font-size:10px;color:var(--gray);margin-top:3px">${dateLabel(fechaMap[c])}</div>`:'<div style="font-size:10px;color:var(--gray);margin-top:3px">Sin datos</div>';
+    return `<div class="card" style="padding:16px 18px;text-align:center;flex:1;min-width:140px">
+      <div style="font-size:11px;color:var(--gray);margin-bottom:5px;text-transform:uppercase;letter-spacing:.5px">${c}</div>
+      <div style="font-size:22px;font-weight:700;color:${s<0?'var(--red)':'var(--blue)'}">${fmt(s)}</div>
+      ${f}
+      <button class="btn btn-ghost" style="margin-top:8px;font-size:11px;padding:3px 10px" onclick="openEditSaldo('${c}',${s})">✎ Actualizar</button>
+    </div>`;
+  }).join('');
+
+  // Confirming KPIs
+  const confPend=_confData.filter(r=>r.estado==='Pendiente');
   const enUso=confPend.reduce((s,r)=>s+(+r.importe||0),0);
-  const utilPct=confLimit>0?Math.round(enUso/confLimit*100):0;
-
-  // Próximos vencimientos de confirming (top 8 por fecha)
-  const proxVenc=confPend.filter(r=>r.fecha_vto).sort((a,b)=>a.fecha_vto<b.fecha_vto?-1:1).slice(0,8);
-
-  // ── Helper: semana que contiene una fecha ISO ──────────────────────────────
-  const _weekOf=isoDate=>{
-    if(!isoDate) return '';
-    const d=new Date(isoDate+'T00:00:00');
-    const day=d.getDay(); const diff=day===0?-6:1-day;
-    d.setDate(d.getDate()+diff);
-    return d.toISOString().slice(0,10);
-  };
-
-  // ── IVA a ingresar → asignar a la semana del vto_hacienda ─────────────────
-  const ivaPayByWeek={};
-  ivaData.filter(d=>d.cuota>0).forEach(d=>{
-    const vtoISO=_dateToISO(d.vto_hacienda);
-    if(!vtoISO) return;
-    const wk=_weekOf(vtoISO);
-    ivaPayByWeek[wk]=(ivaPayByWeek[wk]||0)+d.cuota;
-  });
-
-  // ── Vencimientos de confirming por semana ──────────────────────────────────
-  const confVencByWeek=fc.map(w=>{
-    const wEnd=new Date(w.semana+'T00:00:00'); wEnd.setDate(wEnd.getDate()+6);
-    const wEndStr=wEnd.toISOString().slice(0,10);
-    return confPend.filter(r=>r.fecha_vto>=w.semana&&r.fecha_vto<=wEndStr)
-                   .reduce((s,r)=>s+(+r.pendiente||0),0);
-  });
-
-  // ── Simulación semana a semana ─────────────────────────────────────────────
-  // Lógica:
-  //   1. AR cobros → caja
-  //   2. AP pagos + IVA a ingresar → primero confirming disponible, luego caja
-  //   3. Vencimientos confirming → solo caja (si negativa → aportación socios)
-  let cash=bankTotal;
-  let confOut=enUso; // importe confirming actualmente dispuesto
-
-  const sim=fc.map((w,i)=>{
-    // 1. Cobros AR
-    cash+=w.ingresos;
-
-    // 2a. AP pagos → confirming primero, luego caja
-    const apAmt=w.pagos;
-    const sp1=Math.max(0, confLimit-confOut);
-    const apConf=Math.min(apAmt, sp1);
-    confOut+=apConf;
-    cash-=(apAmt-apConf);
-
-    // 2b. IVA a ingresar (si hay vencimiento esta semana) → misma cascada
-    const ivaAmt=ivaPayByWeek[w.semana]||0;
-    const sp2=Math.max(0, confLimit-confOut);
-    const ivaConf=Math.min(ivaAmt, sp2);
-    confOut+=ivaConf;
-    cash-=(ivaAmt-ivaConf);
-
-    // 3. Vencimientos confirming → solo caja; confOut baja (libera línea)
-    const confRepay=confVencByWeek[i];
-    confOut=Math.max(0, confOut-confRepay);
-    cash-=confRepay;
-
-    // Si caja negativa → aportación de socios
-    let socios=0;
-    if(cash<0){ socios=-cash; cash=0; }
-
-    return {
-      label:w.label, semana:w.semana,
-      cash:Math.round(cash),
-      confOut:Math.round(Math.max(0,confOut)),
-      confDisp:Math.round(Math.max(0,confLimit-confOut)),
-      totalDisp:Math.round(cash+Math.max(0,confLimit-confOut)),
-      socios:Math.round(socios),
-      apConf:Math.round(apConf), apCaja:Math.round(apAmt-apConf),
-      ivaConf:Math.round(ivaConf), ivaCaja:Math.round(ivaAmt-ivaConf),
-      confRepay:Math.round(confRepay),
-    };
-  });
-
-  const minCash=sim.length?Math.min(...sim.map(s=>s.cash)):cash;
-  const minCashWeek=sim.find(s=>s.cash===minCash)||{label:'—'};
-  const totalSocios=sim.reduce((s,x)=>s+x.socios,0);
-  const confDispActual=confLimit-enUso;
+  const confDisp=Math.max(0,_cfgLimit-enUso);
+  const utilPct=_cfgLimit>0?Math.round(enUso/_cfgLimit*100):0;
+  const utilColor=utilPct>90?'var(--red)':utilPct>70?'var(--amber)':'var(--blue)';
 
   document.getElementById('page-content').innerHTML=`
     <div class="page-top"><h1 class="page-title">Financiación</h1></div>
 
-    <div class="kpi-row" style="grid-template-columns:repeat(5,1fr)">
-      <div class="kpi-card">
-        <div class="kpi-label">Límite confirming</div>
-        <div class="kpi-value">${fmt(confLimit)}</div>
-        <div style="margin-top:6px"><button class="btn btn-ghost" style="font-size:11px;padding:4px 10px" onclick="editConfLimit()">Editar</button></div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:stretch;margin-bottom:20px">
+      ${saldoCards}
+      <div class="card" style="padding:16px 18px;text-align:center;flex:1;min-width:140px;border-top:3px solid var(--blue)">
+        <div style="font-size:11px;color:var(--gray);margin-bottom:5px;text-transform:uppercase;letter-spacing:.5px">Total bancos</div>
+        <div style="font-size:22px;font-weight:700;color:${totalSaldo<0?'var(--red)':'var(--blue)'}">${fmt(totalSaldo)}</div>
+        <div style="font-size:10px;color:var(--gray);margin-top:3px">${cuentas.length} cuenta${cuentas.length!==1?'s':''}</div>
       </div>
-      <div class="kpi-card"><div class="kpi-label">Confirming dispuesto</div><div class="kpi-value">${fmt(enUso)}</div><div class="kpi-sub">${utilPct}% utilizado</div></div>
-      <div class="kpi-card"><div class="kpi-label">Disponible confirming</div><div class="kpi-value ${confDispActual<0?'td-amt-neg':''}">${fmt(confDispActual)}</div></div>
-      <div class="kpi-card"><div class="kpi-label">Mínimo caja proyectado</div><div class="kpi-value ${minCash<0?'td-amt-neg':minCash<20000?'td-amt-neg':''}">${fmt(minCash)}</div><div class="kpi-sub">semana ${minCashWeek.label}</div></div>
-      <div class="kpi-card"><div class="kpi-label">Aportación socios necesaria</div><div class="kpi-value ${totalSocios>0?'td-amt-neg':''}">${totalSocios>0?fmt(totalSocios):'No necesaria'}</div></div>
     </div>
 
-    <div style="margin-bottom:8px;padding:10px 14px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;font-size:12px;color:#1e40af;line-height:1.6">
-      <strong>Lógica de financiación:</strong>
-      Cobros AR → caja &nbsp;·&nbsp;
-      AP + IVA a ingresar → primero confirming disponible, luego caja &nbsp;·&nbsp;
-      Vencimientos confirming → solo caja (si insuficiente → aportación socios)
-    </div>
-
-    <div class="card chart-card" style="margin-bottom:16px">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-        <div class="section-title" style="margin:0">Disponibilidad proyectada</div>
-        <div style="display:flex;gap:16px;font-size:11px;color:var(--gray)">
-          <span style="color:#2563eb;font-weight:600">— Caja</span>
-          <span style="color:#16a34a;font-weight:600">— Total disponible (caja + confirming libre)</span>
-          ${totalSocios>0?'<span style="color:#dc2626;font-weight:600">█ Aportación socios</span>':''}
+    <div style="border-top:2px solid var(--border);margin-bottom:16px;padding-top:16px">
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px">
+        <div class="card" style="padding:14px 16px">
+          <div style="font-size:11px;color:var(--gray);margin-bottom:3px">Límite confirming</div>
+          <div style="font-size:20px;font-weight:700">${fmt(_cfgLimit)}</div>
+          <button class="btn btn-ghost" style="margin-top:7px;font-size:11px;padding:3px 9px" onclick="editConfLimit()">Editar</button>
+        </div>
+        <div class="card" style="padding:14px 16px">
+          <div style="font-size:11px;color:var(--gray);margin-bottom:3px">Dispuesto</div>
+          <div style="font-size:20px;font-weight:700">${fmt(enUso)}</div>
+          <div style="font-size:11px;color:var(--gray);margin-top:2px">${utilPct}% del límite</div>
+        </div>
+        <div class="card" style="padding:14px 16px">
+          <div style="font-size:11px;color:var(--gray);margin-bottom:3px">Disponible</div>
+          <div style="font-size:20px;font-weight:700;color:var(--blue)">${fmt(confDisp)}</div>
+        </div>
+        <div class="card" style="padding:14px 16px">
+          <div style="font-size:11px;color:var(--gray);margin-bottom:7px">Utilización</div>
+          <div style="background:#f3f4f6;border-radius:6px;height:8px;overflow:hidden">
+            <div style="height:100%;width:${Math.min(100,utilPct)}%;background:${utilColor};border-radius:6px;transition:width .3s"></div>
+          </div>
+          <div style="font-size:11px;color:var(--gray);margin-top:4px">${utilPct}% utilizado</div>
         </div>
       </div>
-      <div style="height:240px"><canvas id="chart-fin-disp"></canvas></div>
-    </div>
-
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px">
-      <div class="card chart-card">
-        <div class="section-title">Vencimientos confirming por semana</div>
-        <div class="chart-wrap"><canvas id="chart-fin-venc"></canvas></div>
-      </div>
-      <div class="card chart-card">
-        <div class="section-title">Confirming disponible proyectado</div>
-        <div class="chart-wrap"><canvas id="chart-fin-confdisp"></canvas></div>
-      </div>
-    </div>
-
-    <div class="card" style="padding:16px 20px">
-      <div class="section-title">Próximos vencimientos de confirming</div>
-      <div class="tbl-wrap"><table>
-        <thead><tr><th>Proveedor</th><th>Factura</th><th>F.Vto</th><th class="td-num">Pendiente</th><th>Estado</th></tr></thead>
-        <tbody>${proxVenc.map(r=>{const v=isVencido(r.fecha_vto,r.estado);return`<tr>
-          <td>${r.proveedor||'—'}</td><td>${r.nro_factura||'—'}</td><td>${dateLabel(r.fecha_vto)}</td>
-          <td class="td-num ${v?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
-          <td>${statusBadge(v?'Vencido':r.estado)}</td></tr>`;}).join('')||'<tr><td colspan="5" class="empty">Sin vencimientos pendientes</td></tr>'}
-        </tbody>
-      </table></div>
+      <div id="fin-tab-confirming">${renderConfTab()}</div>
     </div>`;
+}
 
-  const sharedOpts={responsive:true,maintainAspectRatio:false,
-    interaction:{mode:'index',intersect:false},
-    plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>c.raw!==0?c.dataset.label+': '+fmt(c.raw):null}}},
-    scales:{y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},x:{grid:{display:false},ticks:{font:{size:10}}}}};
+function openEditSaldo(cuenta, curSaldo){
+  const today=new Date().toISOString().slice(0,10);
+  openModal(`Actualizar saldo · ${cuenta}`,`<form onsubmit="submitSaldo(event,'${cuenta}')">
+    <div class="form-row">
+      <div class="form-group"><label class="form-label">Fecha *</label><input class="form-input" type="date" name="fecha" value="${today}" required></div>
+      <div class="form-group"><label class="form-label">Saldo actual</label><input class="form-input" type="number" step="0.01" name="saldo" value="${curSaldo}" required></div>
+    </div>
+    <div class="form-actions">
+      <button type="button" class="btn btn-ghost" onclick="closeModal()">Cancelar</button>
+      <button type="submit" class="btn btn-primary">Guardar</button>
+    </div>
+  </form>`);
+}
 
-  // Chart 1: Disponibilidad proyectada — caja + total disponible + socios
-  const dispCtx=document.getElementById('chart-fin-disp').getContext('2d');
-  new Chart(dispCtx,{type:'bar',
-    data:{labels:sim.map(s=>s.label),datasets:[
-      {label:'Aportación socios',type:'bar',data:sim.map(s=>s.socios),
-        backgroundColor:'rgba(220,38,38,.65)',borderRadius:3,yAxisID:'y',order:3},
-      {label:'Caja',type:'line',data:sim.map(s=>s.cash),
-        borderColor:'#2563eb',backgroundColor:'rgba(37,99,235,0.07)',fill:true,
-        borderWidth:2.5,pointRadius:0,yAxisID:'y',order:1},
-      {label:'Total disponible (caja + confirming libre)',type:'line',data:sim.map(s=>s.totalDisp),
-        borderColor:'#16a34a',backgroundColor:'transparent',
-        borderWidth:2,borderDash:[5,3],pointRadius:0,yAxisID:'y',order:2},
-    ]},
-    options:{...sharedOpts,
-      plugins:{...sharedOpts.plugins,
-        tooltip:{callbacks:{label:c=>c.raw!==0?c.dataset.label+': '+fmt(c.raw):null}}}}});
+async function submitSaldo(e, cuenta){
+  e.preventDefault();
+  const fd=new FormData(e.target); const row=Object.fromEntries(fd);
+  try{
+    const res=await api.put('/api/bancos/saldo',{
+      cuenta, saldo:parseFloat(row.saldo), fecha:_dateFromISO(row.fecha)
+    });
+    _bankData=res.data; _bankMeta=res.meta||_bankMeta;
+    closeModal(); loadSidebar(); renderFinanciacion();
+  }catch(err){ alert('Error al guardar: '+err.message); }
+}
 
-  // Chart 2: Vencimientos confirming
-  new Chart(document.getElementById('chart-fin-venc').getContext('2d'),{type:'bar',
-    data:{labels:sim.map(s=>s.label),datasets:[{label:'Vencimiento confirming',data:confVencByWeek,
-      backgroundColor:confVencByWeek.map(v=>v>0?'rgba(217,119,6,.75)':'rgba(203,213,225,.3)'),borderRadius:3}]},
-    options:sharedOpts});
-
-  // Chart 3: Confirming disponible proyectado
-  new Chart(document.getElementById('chart-fin-confdisp').getContext('2d'),{type:'line',
-    data:{labels:sim.map(s=>s.label),datasets:[{label:'Confirming disponible',data:sim.map(s=>s.confDisp),
-      borderColor:'#16a34a',backgroundColor:'rgba(22,163,74,0.08)',fill:true,borderWidth:2,pointRadius:0}]},
-    options:sharedOpts});
-};
-
+// editConfLimit sigue funcionando igual pero navega a financiacion tras guardar
 async function editConfLimit(){
-  const cur=((await api.get('/api/config')).confirming_limit)||150000;
-  const val=prompt('Límite de la línea de confirming (€):',cur);
+  const cur=_cfgLimit||((await api.get('/api/config')).confirming_limit)||150000;
+  const val=prompt(`Límite de la línea de confirming:`,cur);
   if(val===null||val.trim()==='') return;
   const num=parseFloat(val.replace(/[^0-9.]/g,''));
   if(isNaN(num)||num<=0){alert('Valor no válido');return;}
   await api.put('/api/config',{confirming_limit:num});
-  navigate('financiacion');
+  _cfgLimit=num; renderFinanciacion();
 }
 
-// ── BANCOS ─────────────────────────────────────────────────────────────────────
-let _bankData=[],_bankMeta={},_lastImportIds=[];
-pages.bancos=async()=>{
-  const res=await api.get('/api/bancos');
-  _bankData=res.data; _bankMeta=res.meta;
-  renderBancos();
-};
-function renderBancos(){
-  const cuentas=_bankMeta.cuentas||[];
-  const saldos={}; cuentas.forEach(c=>saldos[c]=0);
-  _bankData.forEach(r=>{ if(r.cuenta) saldos[r.cuenta]=+r.saldo||0; });
-  const cards=cuentas.map(c=>`<div class="card banco-card">
-    <div class="banco-card-name">${c}</div>
-    <div class="banco-card-saldo ${saldos[c]<0?'neg':''}">${fmt(saldos[c])}</div>
-  </div>`).join('');
+// ── LEGACY FINANCIACIÓN (simulación) — ELIMINADA ──────────────────────────────
+// La simulación de cascada confirming → caja → socios está ahora en el Dashboard.
+// LEGACY STUB para evitar NameError si alguien llama a _weekOf desde aquí:
+// _weekOf ya es global (definida en ROUTER section).
 
-  const rows=_bankData.slice().reverse().map(r=>`<tr>
-    <td>${r.cuenta||'—'}</td><td>${dateLabel(r.fecha)}</td><td>${r.concepto||'—'}</td>
-    <td>${r.categoria||'—'}</td>
-    <td class="td-num ${r.entrada>0?'td-amt-pos':''}">${r.entrada>0?fmt(r.entrada):'—'}</td>
-    <td class="td-num ${r.salida>0?'td-amt-neg':''}">${r.salida>0?fmt(r.salida):'—'}</td>
-    <td class="td-num">${fmt(r.saldo)}</td>
-    <td><button class="btn btn-danger" onclick="deleteBanco('${r.id}')">✕</button></td>
-  </tr>`).join('');
+// ── LEGACY BANCOS (movimientos) — REEMPLAZADO POR renderFinanciacion() ────────
+// Los saldos se actualizan manualmente desde el tab "Saldos bancarios".
 
-  document.getElementById('page-content').innerHTML=`
-    <div class="page-top"><h1 class="page-title">Bancos</h1></div>
-    <div class="banco-cards">${cards}</div>
-    <input type="file" id="extracto-input" accept=".csv,.xlsx,.xls" style="display:none" onchange="handleExtracto(this)">
-  <div class="toolbar">
-    <div class="toolbar-left">
-      ${_lastImportIds.length ? `<button class="btn btn-danger" onclick="undoLastImport()">↩ Deshacer última importación (${_lastImportIds.length} filas)</button>` : ''}
-    </div>
-    <div style="display:flex;gap:8px">
-      <button class="btn btn-ghost" onclick="downloadXLS(_bankData,'bancos')">⬇ XLS</button>
-      <button class="btn btn-ghost" onclick="document.getElementById('extracto-input').click()">📥 Importar extracto</button>
-      <button class="btn btn-primary" onclick="openBancoForm()">+ Nuevo movimiento</button>
-    </div>
-  </div>
-    <div class="tbl-wrap"><table>
-      <thead><tr><th>Cuenta</th><th>Fecha</th><th>Concepto</th><th>Categoría</th><th class="td-num">Entrada</th><th class="td-num">Salida</th><th class="td-num">Saldo</th><th></th></tr></thead>
-      <tbody>${rows||'<tr><td colspan="8" class="empty">Sin movimientos</td></tr>'}</tbody>
-    </table></div>`;
-}
-async function deleteBanco(id){ if(!confirm('¿Eliminar?')) return; await api.del('/api/bancos/'+id); _bankData=_bankData.filter(r=>r.id!=id); renderBancos(); }
-function openBancoForm(){
-  const cuentas=(_bankMeta.cuentas||[]).map(c=>`<option>${c}</option>`).join('');
-  openModal('Nuevo movimiento bancario',`<form onsubmit="submitBanco(event)">
-    <div class="form-row"><div class="form-group"><label class="form-label">Cuenta</label><select class="form-input" name="cuenta">${cuentas}</select></div>
-    <div class="form-group"><label class="form-label">Fecha</label><input class="form-input" type="date" name="fecha"></div></div>
-    <div class="form-row single"><div class="form-group"><label class="form-label">Concepto *</label><input class="form-input" name="concepto" required></div></div>
-    <div class="form-row single"><div class="form-group"><label class="form-label">Categoría</label><input class="form-input" name="categoria"></div></div>
-    <div class="form-row"><div class="form-group"><label class="form-label">Entrada</label><input class="form-input" type="number" step="0.01" name="entrada" value="0"></div>
-    <div class="form-group"><label class="form-label">Salida</label><input class="form-input" type="number" step="0.01" name="salida" value="0"></div></div>
-    <div class="form-row single"><div class="form-group"><label class="form-label">Saldo resultante</label><input class="form-input" type="number" step="0.01" name="saldo" required></div></div>
-    <div class="form-actions"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Guardar</button></div>
-  </form>`);
-}
-async function submitBanco(e){
-  e.preventDefault();
-  const fd=new FormData(e.target); const row=Object.fromEntries(fd);
-  const res=await api.post('/api/bancos',row);
-  _bankData=res.data; closeModal(); renderBancos(); loadSidebar();
-}
+// ── INICIO STUB para página bancos — ahora redirige ───────────────────────────
+// (pages.bancos ya definida arriba como redirect)
 
-async function undoLastImport(){
-  if(!_lastImportIds.length||!confirm(`¿Eliminar las ${_lastImportIds.length} filas de la última importación?`)) return;
-  for(const id of _lastImportIds) await api.del('/api/bancos/'+id);
-  _lastImportIds=[];
-  const res=await api.get('/api/bancos');
-  _bankData=res.data; renderBancos(); loadSidebar();
-}
-
+// ── FINANCIACIÓN (antigua, sustituida) — separador ────────────────────────────
+// El antiguo pages.financiacion con simulación completa queda eliminado.
+// (código de simulación trasladado al Dashboard — ver pages.dashboard)
 // ── IVA ───────────────────────────────────────────────────────────────────────
 const _MESES_ES_JS=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 let _ivaData=[], _ivaAjustes=[], _ivaSort={col:'mes',dir:-1}; // -1 = desc (más reciente primero)
@@ -2292,137 +2153,6 @@ async function submitImportProyecto(e){
   renderEscenarios();
 }
 
-// ── IMPORTAR EXTRACTO BANCARIO ────────────────────────────────────────────────
-let _extractoRows = [];
-
-function handleExtracto(input) {
-  const file = input.files[0];
-  if (!file) return;
-  input.value = ''; // reset for re-upload
-
-  const ext = file.name.split('.').pop().toLowerCase();
-
-  if (ext === 'csv') {
-    Papa.parse(file, {
-      header: true, skipEmptyLines: true,
-      complete: r => showExtractoPreview(r.data, file.name),
-    });
-  } else {
-    const reader = new FileReader();
-    reader.onload = e => {
-      const wb = XLSX.read(new Uint8Array(e.target.result), {type:'array'});
-      const ws = wb.Sheets[wb.SheetNames[0]];
-      const data = XLSX.utils.sheet_to_json(ws, {defval:''});
-      showExtractoPreview(data, file.name);
-    };
-    reader.readAsArrayBuffer(file);
-  }
-}
-
-function detectCol(headers, candidates) {
-  for (const c of candidates) {
-    const found = headers.find(h => h.toLowerCase().includes(c.toLowerCase()));
-    if (found) return found;
-  }
-  return null;
-}
-
-function showExtractoPreview(raw, filename) {
-  if (!raw.length) { alert('El archivo está vacío o no se pudo leer.'); return; }
-  const headers = Object.keys(raw[0]);
-
-  // Auto-detect columns from common Spanish bank formats
-  const colFecha    = detectCol(headers, ['fecha','date','f.valor','fvalor']);
-  const colConcepto = detectCol(headers, ['concepto','descripci','movimiento','detalle','observ']);
-  const colImporte  = detectCol(headers, ['importe','cantidad','amount']);
-  const colEntrada  = detectCol(headers, ['entrada','abono','haber','ingreso','credit']);
-  const colSalida   = detectCol(headers, ['salida','cargo','debe','debit','pago']);
-  const colSaldo    = detectCol(headers, ['saldo','balance']);
-
-  const cuentas = (_bankMeta.cuentas || ['Sabadell','Bankinter 1','Bankinter 2']);
-  const cuentaOpts = cuentas.map(c=>`<option>${c}</option>`).join('');
-
-  const colOpts = ['— no usar —', ...headers].map(h=>`<option>${h}</option>`).join('');
-  const selVal  = (detected, hdr) => detected ? `value="${detected}"` : '';
-
-  openModal(`Importar extracto — ${filename}`, `
-    <div style="font-size:12px;color:var(--gray);margin-bottom:16px">${raw.length} filas detectadas. Mapea las columnas del archivo.</div>
-    <div class="form-row">
-      <div class="form-group"><label class="form-label">Cuenta bancaria</label>
-        <select class="form-input" id="imp-cuenta">${cuentaOpts}</select></div>
-      <div></div>
-    </div>
-    <div class="form-row">
-      <div class="form-group"><label class="form-label">Columna Fecha</label>
-        <select class="form-input" id="imp-fecha">${['— no usar —',...headers].map(h=>`<option${h===colFecha?' selected':''}>${h}</option>`).join('')}</select></div>
-      <div class="form-group"><label class="form-label">Columna Concepto</label>
-        <select class="form-input" id="imp-concepto">${['— no usar —',...headers].map(h=>`<option${h===colConcepto?' selected':''}>${h}</option>`).join('')}</select></div>
-    </div>
-    <div class="form-row">
-      <div class="form-group"><label class="form-label">Columna Entrada (abono)</label>
-        <select class="form-input" id="imp-entrada">${['— no usar —',...headers].map(h=>`<option${h===colEntrada?' selected':''}>${h}</option>`).join('')}</select></div>
-      <div class="form-group"><label class="form-label">Columna Salida (cargo)</label>
-        <select class="form-input" id="imp-salida">${['— no usar —',...headers].map(h=>`<option${h===colSalida?' selected':''}>${h}</option>`).join('')}</select></div>
-    </div>
-    <div class="form-row">
-      <div class="form-group"><label class="form-label">Columna Importe (si entrada+salida juntos)</label>
-        <select class="form-input" id="imp-importe">${['— no usar —',...headers].map(h=>`<option${h===colImporte?' selected':''}>${h}</option>`).join('')}</select></div>
-      <div class="form-group"><label class="form-label">Columna Saldo</label>
-        <select class="form-input" id="imp-saldo">${['— no usar —',...headers].map(h=>`<option${h===colSaldo?' selected':''}>${h}</option>`).join('')}</select></div>
-    </div>
-    <div class="form-actions">
-      <button type="button" class="btn btn-ghost" onclick="closeModal()">Cancelar</button>
-      <button type="button" class="btn btn-primary" onclick="confirmImport(${JSON.stringify(raw).replace(/</g,'&lt;')})">Importar ${raw.length} movimientos</button>
-    </div>`);
-
-  // Store raw for use in confirmImport
-  _extractoRows = raw;
-}
-
-async function confirmImport(raw) {
-  const cuenta   = document.getElementById('imp-cuenta').value;
-  const cFecha   = document.getElementById('imp-fecha').value;
-  const cConc    = document.getElementById('imp-concepto').value;
-  const cEntrada = document.getElementById('imp-entrada').value;
-  const cSalida  = document.getElementById('imp-salida').value;
-  const cImporte = document.getElementById('imp-importe').value;
-  const cSaldo   = document.getElementById('imp-saldo').value;
-
-  const parseNum = v => {
-    if (!v && v!==0) return 0;
-    const s = String(v).replace(/\./g,'').replace(',','.').replace(/[^0-9.\-]/g,'');
-    return parseFloat(s) || 0;
-  };
-
-  const rows = _extractoRows.map(r => {
-    let entrada = cEntrada !== '— no usar —' ? parseNum(r[cEntrada]) : 0;
-    let salida  = cSalida  !== '— no usar —' ? parseNum(r[cSalida])  : 0;
-    if (cImporte !== '— no usar —') {
-      const imp = parseNum(r[cImporte]);
-      if (imp >= 0) entrada = imp; else salida = Math.abs(imp);
-    }
-    return {
-      cuenta,
-      fecha:    cFecha   !== '— no usar —' ? r[cFecha]   : '',
-      concepto: cConc    !== '— no usar —' ? r[cConc]    : '',
-      categoria: '',
-      entrada: +entrada.toFixed(2),
-      salida:  +salida.toFixed(2),
-      saldo:   cSaldo !== '— no usar —' ? parseNum(r[cSaldo]) : 0,
-    };
-  }).filter(r => r.fecha || r.concepto);
-
-  closeModal();
-  document.getElementById('page-content').innerHTML = '<div class="loader"><div class="spinner"></div> Importando '+rows.length+' movimientos...</div>';
-
-  const res = await api.post('/api/bancos/import', {rows});
-  _bankData = res.data;
-  // Store IDs of newly imported rows for undo
-  const allIds = _bankData.map(r=>r.id);
-  _lastImportIds = allIds.slice(-rows.length);
-  renderBancos();
-  loadSidebar();
-}
 </script>
 </body>
 </html>
