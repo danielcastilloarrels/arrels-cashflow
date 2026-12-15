@@ -360,7 +360,7 @@ async def get_iva():
     result = []
     for key in sorted(months.keys()):
         m = months[key]
-        m["neto"] = round(m["iva_cobros"] - m["iva_pagos"], 2)
+        m["neto"] = round(m["iva_pagos"] - m["iva_cobros"], 2)  # positivo = Hacienda devuelve
         m["iva_cobros"] = round(m["iva_cobros"], 2)
         m["iva_pagos"]  = round(m["iva_pagos"],  2)
         result.append(m)

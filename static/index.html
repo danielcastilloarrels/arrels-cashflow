@@ -464,7 +464,7 @@ pages.dashboard=async()=>{
         <div class="chart-wrap"><canvas id="chart-conf"></canvas></div>
       </div>
       <div class="card chart-card">
-        <div class="section-title">IVA neto mensual (a ingresar en Hacienda)</div>
+        <div class="section-title">IVA neto mensual (positivo = Hacienda devuelve)</div>
         <div class="chart-wrap"><canvas id="chart-iva-dash"></canvas></div>
       </div>
     </div>`;
@@ -515,8 +515,8 @@ pages.dashboard=async()=>{
   if(ivaData.length){
     new Chart(document.getElementById('chart-iva-dash').getContext('2d'),{type:'bar',
       data:{labels:ivaData.map(d=>d.mes),datasets:[
-        {label:'IVA repercutido',data:ivaData.map(d=>d.iva_cobros),backgroundColor:'rgba(22,163,74,.6)',borderRadius:3,stack:'s'},
-        {label:'IVA soportado',data:ivaData.map(d=>-d.iva_pagos),backgroundColor:'rgba(220,38,38,.6)',borderRadius:3,stack:'s'},
+        {label:'IVA soportado (a recuperar)',data:ivaData.map(d=>d.iva_pagos),backgroundColor:'rgba(22,163,74,.6)',borderRadius:3,stack:'s'},
+        {label:'IVA repercutido (a pagar)',data:ivaData.map(d=>-d.iva_cobros),backgroundColor:'rgba(220,38,38,.6)',borderRadius:3,stack:'s'},
       ]},
       options:{responsive:true,maintainAspectRatio:false,
         plugins:{legend:{position:'bottom',labels:{boxWidth:10,font:{size:10}}},
@@ -1045,8 +1045,8 @@ pages.iva=async()=>{
     <td>${d.mes}</td>
     <td class="td-num td-amt-pos">${fmt(d.iva_cobros)}</td>
     <td class="td-num td-amt-neg">${fmt(d.iva_pagos)}</td>
-    <td class="td-num ${d.neto>0?'td-amt-neg':'td-amt-pos'}">${fmt(d.neto)}</td>
-    <td>${d.neto>0?'<span class="badge badge-pendiente">A ingresar</span>':'<span class="badge badge-cobrado">A devolver</span>'}</td>
+    <td class="td-num ${d.neto<0?'td-amt-neg':'td-amt-pos'}">${fmt(Math.abs(d.neto))}</td>
+    <td>${d.neto<0?'<span class="badge badge-pendiente">A ingresar</span>':'<span class="badge badge-cobrado">A devolver</span>'}</td>
   </tr>`).join('');
 
   const ajRows=ajustes.map(a=>`<tr>
@@ -1062,8 +1062,8 @@ pages.iva=async()=>{
     <div class="card iva-hero">
       <div>
         <div class="iva-hero-label">IVA este mes · ${curMonth}</div>
-        <div class="iva-hero-amount ${cur.neto>0?'pagar':'devolver'}">${fmt(Math.abs(cur.neto))}</div>
-        <div class="iva-hero-detail">${cur.neto>0?'A ingresar en Hacienda':'A devolver por Hacienda'}</div>
+        <div class="iva-hero-amount ${cur.neto<0?'pagar':'devolver'}">${fmt(Math.abs(cur.neto))}</div>
+        <div class="iva-hero-detail">${cur.neto<0?'A ingresar en Hacienda':'A devolver por Hacienda'}</div>
       </div>
       <div style="margin-left:40px;font-size:13px;color:var(--gray)">
         <div>IVA repercutido (cobros): <strong>${fmt(cur.iva_cobros)}</strong></div>
@@ -1071,7 +1071,7 @@ pages.iva=async()=>{
       </div>
     </div>
     <div class="card chart-card" style="margin-bottom:20px">
-      <div class="section-title">IVA neto mensual (a ingresar)</div>
+      <div class="section-title">IVA neto mensual (positivo = Hacienda devuelve)</div>
       <div class="chart-wrap"><canvas id="chart-iva"></canvas></div>
     </div>
     <div class="tbl-wrap" style="margin-bottom:24px"><table>
