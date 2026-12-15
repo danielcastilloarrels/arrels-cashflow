@@ -1704,7 +1704,8 @@ pages.escenarios=async()=>{
     api.get('/api/dashboard'), api.get('/api/conf'), api.get('/api/config'),
     api.get('/api/iva'), api.get('/api/escenarios')
   ]);
-  _escFC       = dashRes.forecast||[];
+  // Usamos la base de 24 semanas del endpoint de escenarios (no la de 14 del dashboard)
+  _escFC       = scenRes.base||[];
   _escBankTotal= dashRes.bank_total||0;
   _escConfPend = (confRes.data||[]).filter(r=>r.estado==='Pendiente');
   _cfgLimit    = +(cfgRes.confirming_limit||150000);
@@ -1791,6 +1792,25 @@ function renderEscenarios(){
   const proyectos=_scenData.proyectos||[];
   const flujos=(_scenData.flujos||[]).map(f=>({...f,semana:normalizeSemana(f.semana)}));
 
+  // ── Extender forecast si hay flujos de proyectos más allá del horizonte ──
+  let fc=[..._escFC];
+  if(fc.length && flujos.length){
+    const lastFCWeek=fc[fc.length-1].semana;
+    const projWeeks=flujos.map(f=>f.semana).filter(Boolean).sort();
+    const latestProj=projWeeks[projWeeks.length-1]||'';
+    if(latestProj>lastFCWeek){
+      let d=new Date(fc[fc.length-1].semana+'T00:00:00');
+      while(true){
+        d.setDate(d.getDate()+7);
+        const iso=d.toISOString().slice(0,10);
+        const dd=String(d.getDate()).padStart(2,'0');
+        const mmm=String(d.getMonth()+1).padStart(2,'0');
+        fc.push({semana:iso,label:`${dd}/${mmm}`,ingresos:0,pagos:0,neto:0});
+        if(iso>=latestProj) break;
+      }
+    }
+  }
+
   // ── IVA por semana ────────────────────────────────────────────────────────
   const ivaByWeek={};
   _ivaData.filter(d=>d.cuota>0).forEach(d=>{
@@ -1799,7 +1819,7 @@ function renderEscenarios(){
   });
 
   // ── Simulación base (sin proyectos) ───────────────────────────────────────
-  const baseSim=_cascadeSim(_escFC,ivaByWeek,_escConfPend,_cfgLimit,_escBankTotal);
+  const baseSim=_cascadeSim(fc,ivaByWeek,_escConfPend,_cfgLimit,_escBankTotal);
 
   // ── Extra por semana de proyectos activos ─────────────────────────────────
   const extraByWeek={};
@@ -1810,7 +1830,7 @@ function renderEscenarios(){
   });
 
   // ── Simulación combinada (con proyectos activos) ───────────────────────────
-  const combSim=_cascadeSim(_escFC,ivaByWeek,_escConfPend,_cfgLimit,_escBankTotal,extraByWeek);
+  const combSim=_cascadeSim(fc,ivaByWeek,_escConfPend,_cfgLimit,_escBankTotal,extraByWeek);
 
   // ── Toggle chips ──────────────────────────────────────────────────────────
   const chips=proyectos.length ? proyectos.map((p,i)=>{
