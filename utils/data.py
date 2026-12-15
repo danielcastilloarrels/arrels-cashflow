@@ -246,10 +246,25 @@ def calc_fecha_vto(fecha_factura: date, dias_vto: str) -> date | None:
         return None
 
 def _parse_date(val) -> date | None:
-    if pd.isna(val) or val == "" or val is None:
+    if val is None or val == "":
         return None
     try:
-        return pd.to_datetime(val).date()
+        if pd.isna(val):
+            return None
+    except Exception:
+        pass
+    s = str(val).strip()
+    if not s:
+        return None
+    # ISO format YYYY-MM-DD → parse directly
+    if len(s) >= 10 and s[4] == '-':
+        try:
+            return pd.to_datetime(s[:10], format="%Y-%m-%d").date()
+        except Exception:
+            pass
+    # DD/MM/YYYY or DD/MM/YY → dayfirst=True
+    try:
+        return pd.to_datetime(s, dayfirst=True).date()
     except Exception:
         return None
 
