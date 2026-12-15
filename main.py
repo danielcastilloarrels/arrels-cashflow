@@ -4,7 +4,6 @@ FastAPI backend: sirve la SPA y expone endpoints JSON.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -18,53 +17,26 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
-logger = logging.getLogger("arrels")
-
 from utils.data import (
     AR_CATEGORIAS, AR_DIAS_VTO, AR_IVA, AR_ESTADOS,
     AP_CATEGORIAS, AP_DIAS_VTO, AP_IVA, AP_ESTADOS, AP_AUTORIZACION,
-    CONF_ESTADOS, BANK_CUENTAS,
+    CONF_ESTADOS, BANK_CUENTAS, init_db,
     load_ar, load_ap, load_conf, load_bank, load_proj, load_flows, load_iva_ajustes,
     save_ar, save_ap, save_conf, save_bank, save_proj, save_flows, save_iva_ajustes,
     add_ar_row, add_ap_row, add_conf_row, add_bank_row, add_proj_row, add_flow_row, add_iva_ajuste_row,
     compute_forecast, _parse_date,
 )
 
-def _warmup():
-    """Carga todas las hojas en caché en paralelo."""
-    import concurrent.futures
-    fns = [load_ar, load_ap, load_conf, load_bank, load_proj, load_flows, load_iva_ajustes]
-    try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=7) as pool:
-            futures = [pool.submit(fn) for fn in fns]
-            concurrent.futures.wait(futures, timeout=60)
-        logger.info("Cache warmup completado en paralelo")
-    except Exception as e:
-        logger.warning("Cache warmup falló: %s", e)
-
-async def _background_refresh(interval: int = 240):
-    """Refresca el caché cada `interval` segundos para que nunca expire en frío."""
-    while True:
-        await asyncio.sleep(interval)
-        try:
-            loop = asyncio.get_event_loop()
-            await loop.run_in_executor(None, _warmup)
-        except Exception as e:
-            logger.warning("Background refresh falló: %s", e)
+logger = logging.getLogger("arrels")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Warmup y refresco en background — NO bloquea el arranque
-    async def _bg():
-        try:
-            loop = asyncio.get_event_loop()
-            await loop.run_in_executor(None, _warmup)
-            await _background_refresh(240)
-        except Exception as e:
-            logger.warning("Background task error: %s", e)
-    task = asyncio.create_task(_bg())
+    try:
+        init_db()
+        logger.info("Base de datos PostgreSQL inicializada")
+    except Exception as e:
+        logger.error("Error inicializando DB: %s", e)
     yield
-    task.cancel()
 
 app = FastAPI(title="ARRELS Cash Flow", docs_url=None, redoc_url=None, lifespan=lifespan)
 
