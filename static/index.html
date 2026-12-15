@@ -554,8 +554,8 @@ pages.dashboard=async()=>{
     </div>
 
     <div class="card chart-card" style="margin-bottom:16px">
-      <div class="section-title">Confirming disponible proyectado</div>
-      <div style="font-size:11px;color:var(--gray);margin-bottom:6px"><span style="color:#2563eb">— Disponible</span> · <span style="color:#9ca3af">- - Límite</span></div>
+      <div class="section-title">Confirming disponible semanal</div>
+      <div style="font-size:11px;color:var(--gray);margin-bottom:6px">🟩 Libera (vencimientos) · 🟥 Dispone (AP+IVA) · <span style="color:#2563eb">— Disponible (eje dcha.)</span></div>
       <div style="height:230px"><canvas id="chart-conf-disp"></canvas></div>
     </div>
     <div class="card chart-card" style="margin-bottom:16px">
@@ -585,32 +585,19 @@ pages.dashboard=async()=>{
     }
   });
 
-  // ── Gráfico A: Confirming disponible proyectado (línea) ─────────────────
+  // ── Gráfico A: Confirming disponible ────────────────────────────────────
   _extraCharts.push(new Chart(document.getElementById('chart-conf-disp').getContext('2d'),{
-    type:'line',
+    type:'bar',
     data:{
       labels:simData.map(w=>w.label),
       datasets:[
-        {label:'Confirming disponible',data:simData.map(w=>w.confSaldoFinal),
-          borderColor:'#2563eb',backgroundColor:'rgba(37,99,235,0.08)',
-          borderWidth:2.5,pointRadius:0,fill:true,tension:0.3,order:1},
-        {label:'Límite',data:simData.map(()=>confLimit),
-          borderColor:'#9ca3af',backgroundColor:'transparent',
-          borderWidth:1.5,borderDash:[5,4],pointRadius:0,order:2}
+        {label:'Libera (vencimientos)',data:simData.map(w=>w.confVencimientos),backgroundColor:'rgba(22,163,74,.7)',borderRadius:3,order:2},
+        {label:'Dispone (AP+IVA)',data:simData.map(w=>-w.confDisposiciones),backgroundColor:'rgba(220,38,38,.7)',borderRadius:3,order:2},
+        {label:'Disponible confirming',type:'line',data:simData.map(w=>w.confSaldoFinal),
+          borderColor:'#2563eb',backgroundColor:'transparent',borderWidth:2.5,pointRadius:0,yAxisID:'y2',order:1}
       ]
     },
-    options:{
-      responsive:true,maintainAspectRatio:false,
-      interaction:{mode:'index',intersect:false},
-      plugins:{
-        legend:{display:false},
-        tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(c.raw)}}
-      },
-      scales:{
-        y:{min:0,ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
-        x:{grid:{display:false},ticks:{font:{size:10},maxRotation:45,minRotation:30}}
-      }
-    }
+    options:dualOpts()
   }));
 
   // ── Gráfico B: Caja disponible ────────────────────────────────────────
