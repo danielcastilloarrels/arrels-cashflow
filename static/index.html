@@ -328,13 +328,13 @@ const _apiCache = {};
 const _PREFETCH = ['/api/dashboard','/api/ar','/api/ap','/api/conf','/api/bank','/api/iva','/api/iva-ajustes','/api/proj','/api/flows','/api/escenarios'];
 function prefetchAll(){
   _PREFETCH.forEach(url=>{
-    fetch(url).then(r=>r.ok?r.json():null).then(d=>{ if(d) _apiCache[url]=d; }).catch(()=>{});
+    fetch(url,{cache:'no-store'}).then(r=>r.ok?r.json():null).then(d=>{ if(d) _apiCache[url]=d; }).catch(()=>{});
   });
 }
 const api = {
   async get(url){
     if(_apiCache[url]) return _apiCache[url];
-    const r=await fetch(url);
+    const r=await fetch(url,{cache:'no-store'});
     if(!r.ok) throw new Error(r.statusText);
     const d=await r.json();
     _apiCache[url]=d;

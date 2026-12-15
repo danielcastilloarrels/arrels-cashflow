@@ -118,7 +118,7 @@ async def index():
     )
 
 # ── HELPERS ───────────────────────────────────────────────────────────────────
-_CACHE_HEADERS = {"Cache-Control": "public, max-age=60, stale-while-revalidate=120"}
+_CACHE_HEADERS = {"Cache-Control": "no-store"}
 
 def df_to_records(df: pd.DataFrame) -> list[dict]:
     return df.where(pd.notna(df), None).to_dict(orient="records")
