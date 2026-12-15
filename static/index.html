@@ -677,17 +677,7 @@ async function importARFromFile(input){
       const pend  = +(total-cobrado).toFixed(2);
 
       // Calcular fecha_vto a partir de fecha_factura + dias_vto
-      let fechaVto='';
-      if(fechaFact){
-        const dv={'Inmediato':0,'Abono':0,'Plan de pagos':0};
-        const days=dv.hasOwnProperty(diasVto)?dv[diasVto]:parseInt(diasVto)||0;
-        const d=new Date(fechaFact+'T00:00:00');
-        d.setDate(d.getDate()+days);
-        fechaVto=d.toLocaleDateString('es-ES',{day:'2-digit',month:'2-digit',year:'numeric'}).replace(/\//g,'/');
-        // Asegurar formato DD/MM/YYYY
-        const p=fechaVto.split('/');
-        if(p.length===3) fechaVto=`${p[0].padStart(2,'0')}/${p[1].padStart(2,'0')}/${p[2]}`;
-      }
+      const fechaVto=fechaFact?_calcFechaVto(fechaFact, diasVto):'';
       return{
         cliente, nro_factura:nro, categoria:cat, pct_iva:pctIva+'%',
         fecha_factura:fechaFact?_dateFromISO(fechaFact):'',
@@ -934,6 +924,19 @@ async function deleteConf(id){ if(!confirm('¿Eliminar?')) return; await api.del
 const _esc=s=>String(s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 const _isoDate=d=>_dateToISO(d);   // alias centralizado
 const _fmtD=d=>_dateFromISO(d);    // alias centralizado
+
+// Calcula fecha_vto a partir de fecha_factura ISO (YYYY-MM-DD) + string dias_vto
+// Devuelve DD/MM/YYYY listo para almacenar
+function _calcFechaVto(fechaFactISO, diasVtoStr){
+  if(!fechaFactISO) return '';
+  const map={'Inmediato':0,'Abono':0,'Plan de pagos':0};
+  const days=map.hasOwnProperty(diasVtoStr)?map[diasVtoStr]:(parseInt(diasVtoStr)||0);
+  const d=new Date(fechaFactISO+'T00:00:00');
+  d.setDate(d.getDate()+days);
+  const dd=String(d.getDate()).padStart(2,'0');
+  const mm=String(d.getMonth()+1).padStart(2,'0');
+  return `${dd}/${mm}/${d.getFullYear()}`;
+}
 // Prevent Enter key from accidentally submitting edit forms — user must click Guardar
 const _noEnter=`onkeydown="if(event.key==='Enter'&&event.target.tagName!=='TEXTAREA'&&event.target.type!=='submit'){event.preventDefault();}"`;
 
@@ -1073,9 +1076,10 @@ async function submitAR(e){
   row.iva=+(base*pctIva/100).toFixed(2);
   row.total=+(base+row.iva).toFixed(2);
   row.cobrado=0; row.pendiente=row.total;
-  // Convertir fechas de YYYY-MM-DD (input HTML) a DD/MM/YYYY
+  // Calcular fecha_vto (antes de convertir fecha_factura)
+  if(row.fecha_factura && row.dias_vto) row.fecha_vto=_calcFechaVto(row.fecha_factura, row.dias_vto);
+  // Convertir fechas de YYYY-MM-DD (input HTML) a DD/MM/YYYY para almacenamiento
   if(row.fecha_factura) row.fecha_factura=_dateFromISO(row.fecha_factura);
-  if(row.fecha_vto) row.fecha_vto=_dateFromISO(row.fecha_vto);
   const res=await api.post('/api/ar',row);
   _arData=res.data; closeModal();
   document.getElementById('tab-ar').innerHTML=renderARTab();
@@ -1110,8 +1114,9 @@ async function submitAP(e){
   row.iva=+(base*pctIva/100).toFixed(2);
   row.total=+(base+row.iva+aranceles).toFixed(2);
   row.pagado=0; row.pendiente=row.total;
+  // Calcular fecha_vto (antes de convertir fecha_factura)
+  if(row.fecha_factura && row.dias_vto) row.fecha_vto=_calcFechaVto(row.fecha_factura, row.dias_vto);
   if(row.fecha_factura) row.fecha_factura=_dateFromISO(row.fecha_factura);
-  if(row.fecha_vto) row.fecha_vto=_dateFromISO(row.fecha_vto);
   const res=await api.post('/api/ap',row);
   _apData=res.data; closeModal();
   document.getElementById('tab-ap').innerHTML=renderAPTab();
@@ -1132,6 +1137,14 @@ async function submitConf(e){
   e.preventDefault();
   const fd=new FormData(e.target); const row=Object.fromEntries(fd);
   row.pendiente=row.importe;
+  // Calcular fecha_vto = fecha_pago + plazo_dias (antes de convertir fecha_pago)
+  if(row.fecha_pago && row.plazo_dias){
+    const d=new Date(row.fecha_pago+'T00:00:00');
+    d.setDate(d.getDate()+(parseInt(row.plazo_dias)||0));
+    const dd=String(d.getDate()).padStart(2,'0');
+    const mm=String(d.getMonth()+1).padStart(2,'0');
+    row.fecha_vto=`${dd}/${mm}/${d.getFullYear()}`;
+  }
   if(row.fecha_pago) row.fecha_pago=_dateFromISO(row.fecha_pago);
   const res=await api.post('/api/conf',row);
   _confData=res.data; closeModal();
