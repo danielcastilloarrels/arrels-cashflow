@@ -348,11 +348,18 @@ async def import_bancos(request: Request):
 _MESES_ES = ["Enero","Febrero","Marzo","Abril","Mayo","Junio",
              "Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"]
 
-def _iva_vto(year: int, month: int) -> str:
-    """20 del mes siguiente como DD/MM/YYYY."""
-    if month == 12:
-        return f"20/01/{year + 1}"
-    return f"20/{(month + 1):02d}/{year}"
+import calendar as _calendar
+
+def _iva_vto(year: int, month: int, cuota: float) -> str:
+    """
+    - A ingresar (cuota >= 0): último día del mes + 20 días
+    - A devolver (cuota < 0):  último día del mes + 45 días
+    """
+    last_day = _calendar.monthrange(year, month)[1]
+    base = date(year, month, last_day)
+    days = 20 if cuota >= 0 else 45
+    vto = base + timedelta(days=days)
+    return vto.strftime("%d/%m/%Y")
 
 @app.get("/api/iva")
 async def get_iva():
@@ -403,7 +410,7 @@ async def get_iva():
             "iva_repercutido": round(m["iva_repercutido"], 2),
             "iva_soportado":   round(m["iva_soportado"],   2),
             "cuota":           cuota,          # + = a pagar, - = a devolver
-            "vto_hacienda":    _iva_vto(yr, mo),
+            "vto_hacienda":    _iva_vto(yr, mo, cuota),
         })
 
     return {"data": result}
@@ -422,6 +429,19 @@ async def post_iva_ajuste(req: Request):
         "ajuste_pagos":  float(body.get("ajuste_pagos")  or 0),
         "notas":         str(body.get("notas", "")),
     })
+    return {"ok": True, "data": df_to_records(df)}
+
+@app.put("/api/iva-ajustes/{row_id}")
+async def put_iva_ajuste(row_id: str, request: Request):
+    body = await request.json()
+    df = load_iva_ajustes()
+    idx = df[df["id"].astype(str) == row_id].index
+    if idx.empty:
+        raise HTTPException(404, "Row not found")
+    for k, v in body.items():
+        if k in df.columns:
+            df.at[idx[0], k] = v
+    save_iva_ajustes(df)
     return {"ok": True, "data": df_to_records(df)}
 
 @app.delete("/api/iva-ajustes/{id}")
