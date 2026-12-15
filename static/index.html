@@ -1594,6 +1594,7 @@ async function undoLastImport(){
 // ── IVA ───────────────────────────────────────────────────────────────────────
 const _MESES_ES_JS=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 let _ivaData=[], _ivaAjustes=[], _ivaSort={col:'mes',dir:-1}; // -1 = desc (más reciente primero)
+let _ivaDesde=''; // filtro: solo mostrar meses >= este valor (YYYY-MM)
 
 function _ivaVtoJS(yyyymm, cuota){
   // último día del mes + 20 días (a ingresar) ó + 45 días (a devolver)
@@ -1622,8 +1623,18 @@ function renderIva(){
   const heroCuota=heroD.cuota;
   const heroVto=_ivaVtoJS(curMonth, heroCuota);
 
+  // ── Opciones de filtro desde ──────────────────────────────────────────────
+  const allMeses=[...new Set(_ivaData.map(d=>d.mes))].sort();
+  const filteredData=_ivaDesde ? _ivaData.filter(d=>d.mes>=_ivaDesde) : _ivaData;
+  const desdeSel=(mes)=>_ivaDesde===mes?'selected':'';
+  const desdeOpts=`<option value="" ${desdeSel('')}>Todo el histórico</option>`
+    + allMeses.map(m=>{
+        const [y,mo]=m.split('-'); const label=`${_MESES_ES_JS[+mo-1]} ${y}`;
+        return `<option value="${m}" ${desdeSel(m)}>Desde ${label}</option>`;
+      }).join('');
+
   // ── Tabla ordenable ───────────────────────────────────────────────────────
-  const sorted=[..._ivaData].sort((a,b)=>{
+  const sorted=[...filteredData].sort((a,b)=>{
     const va=a[_ivaSort.col], vb=b[_ivaSort.col];
     if(va<vb) return -1*_ivaSort.dir;
     if(va>vb) return 1*_ivaSort.dir;
@@ -1661,7 +1672,14 @@ function renderIva(){
   }).join('');
 
   document.getElementById('page-content').innerHTML=`
-    <div class="page-top"><h1 class="page-title">IVA mensual</h1></div>
+    <div class="page-top">
+      <h1 class="page-title">IVA mensual</h1>
+      <div style="display:flex;align-items:center;gap:8px">
+        <label style="font-size:12px;color:var(--gray)">Mostrar:</label>
+        <select style="font-size:12px;padding:4px 8px;border:1px solid #e5e7eb;border-radius:6px;background:#fff"
+          onchange="_ivaDesde=this.value;renderIva()">${desdeOpts}</select>
+      </div>
+    </div>
     <div class="card iva-hero">
       <div>
         <div class="iva-hero-label">${heroLabel} · mes en curso</div>
@@ -1697,10 +1715,10 @@ function renderIva(){
       <tbody id="tbody-iva">${rows||'<tr><td colspan="7" class="empty">Sin datos</td></tr>'}</tbody>
     </table></div>`;
 
-  if(_ivaData.length){
+  if(filteredData.length){
     const ctx=document.getElementById('chart-iva').getContext('2d');
     if(currentChart) currentChart.destroy();
-    const chartData=[..._ivaData].sort((a,b)=>a.mes<b.mes?-1:1);
+    const chartData=[...filteredData].sort((a,b)=>a.mes<b.mes?-1:1);
     currentChart=new Chart(ctx,{type:'bar',
       data:{labels:chartData.map(d=>d.mes_label),datasets:[{label:'Cuota IVA',data:chartData.map(d=>d.cuota),
         backgroundColor:chartData.map(d=>d.cuota>0?'rgba(220,38,38,.7)':'rgba(22,163,74,.7)'),borderRadius:4}]},
@@ -1968,7 +1986,12 @@ function renderEscenarios(){
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px">
         <div>
           <div class="section-title" style="margin-bottom:2px">Neto semanal — Base vs Proyectos</div>
-          <div style="font-size:11px;color:var(--gray)">Barras = flujo semanal (eje izq.) · Líneas = posición acumulada (eje dcha.) · Forecast: ${base.length>0?`${base[0].semana} → ${base[base.length-1].semana}`:'—'} · Semanas con datos de proyecto: ${flujos.length>0?[...new Set(flujos.map(f=>f.semana))].sort().join(', '):'ninguna'}</div>
+          <div style="font-size:11px;color:var(--gray)">
+            <span style="display:inline-block;width:10px;height:10px;background:#cbd5e1;border-radius:2px;vertical-align:middle;margin-right:3px"></span>Base semanal (eje izq.)&nbsp;
+            <span style="display:inline-block;width:10px;height:10px;background:rgba(37,99,235,0.65);border-radius:2px;vertical-align:middle;margin-right:3px;margin-left:8px"></span>Impacto proyectos (eje izq.)&nbsp;
+            <span style="border-bottom:2px dashed #9ca3af;display:inline-block;width:16px;vertical-align:middle;margin-right:3px;margin-left:8px"></span>Acum. base (eje dcha.)&nbsp;
+            <span style="border-bottom:2px solid #2563eb;display:inline-block;width:16px;vertical-align:middle;margin-right:3px;margin-left:8px"></span>Acum. con proyectos (eje dcha.)
+          </div>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:60%">${toggleChips}</div>
       </div>
@@ -2005,22 +2028,34 @@ function renderEscenarios(){
       type:'bar',
       data:{labels,datasets:[
         // Barras — eje izquierdo (neto semanal)
-        {label:'Base Neto',data:baseNeto,backgroundColor:'#cbd5e1',borderRadius:3,yAxisID:'y',order:3},
-        {label:'Proyectos Impacto',data:projDelta,backgroundColor:projDelta.map(v=>v>=0?'rgba(37,99,235,0.65)':'rgba(220,38,38,0.65)'),borderRadius:3,yAxisID:'y',order:3},
+        {label:'Neto base (↑ eje izq.)',data:baseNeto,backgroundColor:'#cbd5e1',borderRadius:3,yAxisID:'y',order:3},
+        {label:'Impacto proyectos (↑ eje izq.)',data:projDelta,backgroundColor:projDelta.map(v=>v>=0?'rgba(37,99,235,0.65)':'rgba(220,38,38,0.65)'),borderRadius:3,yAxisID:'y',order:3},
         // Líneas — eje derecho (posición acumulada)
-        {label:'Acum. Base',type:'line',data:acumBaseData,borderColor:'#9ca3af',borderDash:[5,3],backgroundColor:'transparent',borderWidth:1.8,pointRadius:0,yAxisID:'y2',order:1},
-        {label:'Acum. con Proyectos',type:'line',data:acumTotalData,borderColor:'#2563eb',backgroundColor:'rgba(37,99,235,0.07)',fill:true,borderWidth:2.5,pointRadius:0,yAxisID:'y2',order:1},
+        {label:'Acumulado base (→ eje dcha.)',type:'line',data:acumBaseData,borderColor:'#9ca3af',borderDash:[5,3],backgroundColor:'transparent',borderWidth:1.8,pointRadius:0,yAxisID:'y2',order:1},
+        {label:'Acumulado con proyectos (→ eje dcha.)',type:'line',data:acumTotalData,borderColor:'#2563eb',backgroundColor:'rgba(37,99,235,0.07)',fill:true,borderWidth:2.5,pointRadius:0,yAxisID:'y2',order:1},
       ]},
       options:{
         responsive:true,maintainAspectRatio:false,
         interaction:{mode:'index',intersect:false},
         plugins:{
           legend:{position:'bottom',labels:{boxWidth:12,font:{size:11},filter:i=>true}},
-          tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(c.raw)}}
+          tooltip:{
+            callbacks:{
+              label:c=>c.dataset.label+': '+fmt(c.raw),
+              footer:items=>{
+                // Solo sumar las barras (eje y), no las líneas acumuladas (eje y2)
+                const bars=items.filter(c=>c.dataset.yAxisID==='y'||!c.dataset.yAxisID);
+                const total=bars.reduce((s,c)=>s+c.raw,0);
+                return bars.length>1?'Neto semana TOTAL: '+fmt(total):'';
+              }
+            }
+          }
         },
         scales:{
-          y:{position:'left',ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'},title:{display:true,text:'Neto semanal',font:{size:10},color:'#9ca3af'}},
-          y2:{position:'right',ticks:{callback:v=>fmt(v),font:{size:10}},grid:{drawOnChartArea:false},title:{display:true,text:'Acumulado',font:{size:10},color:'#2563eb'}},
+          y:{position:'left',ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'},
+            title:{display:true,text:'Flujo semanal (barras)',font:{size:10},color:'#9ca3af'}},
+          y2:{position:'right',ticks:{callback:v=>fmt(v),font:{size:10}},grid:{drawOnChartArea:false},
+            title:{display:true,text:'Posición acumulada (líneas)',font:{size:10},color:'#2563eb'}},
           x:{grid:{display:false},ticks:{font:{size:10}}}
         }
       }
