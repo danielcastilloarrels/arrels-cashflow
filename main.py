@@ -4,7 +4,10 @@ FastAPI backend: sirve la SPA y expone endpoints JSON.
 """
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
+from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -14,6 +17,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
+
+logger = logging.getLogger("arrels")
 
 from utils.data import (
     AR_CATEGORIAS, AR_DIAS_VTO, AR_IVA, AR_ESTADOS,
@@ -25,7 +30,35 @@ from utils.data import (
     compute_forecast, _parse_date,
 )
 
-app = FastAPI(title="ARRELS Cash Flow", docs_url=None, redoc_url=None)
+def _warmup():
+    """Carga todas las hojas en caché (se ejecuta en un hilo)."""
+    try:
+        load_ar(); load_ap(); load_conf(); load_bank(); load_proj(); load_flows()
+        logger.info("Cache warmup completado")
+    except Exception as e:
+        logger.warning("Cache warmup falló: %s", e)
+
+async def _background_refresh(interval: int = 240):
+    """Refresca el caché cada `interval` segundos para que nunca expire en frío."""
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            loop = asyncio.get_event_loop()
+            await loop.run_in_executor(None, _warmup)
+        except Exception as e:
+            logger.warning("Background refresh falló: %s", e)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Precalentar caché al arrancar
+    loop = asyncio.get_event_loop()
+    await loop.run_in_executor(None, _warmup)
+    # Lanzar refresco periódico en background
+    task = asyncio.create_task(_background_refresh(240))
+    yield
+    task.cancel()
+
+app = FastAPI(title="ARRELS Cash Flow", docs_url=None, redoc_url=None, lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
