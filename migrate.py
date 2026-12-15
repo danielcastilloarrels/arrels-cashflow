@@ -56,7 +56,10 @@ def pg_insert(conn, table, df, cols):
             r = []
             for c in cols:
                 v = row.get(c, "")
-                r.append("" if v is None else str(v))
+                if v is None or v == "":
+                    r.append(None)
+                else:
+                    r.append(str(v))
             rows.append(tuple(r))
         cur.executemany(f"INSERT INTO {table} ({cols_str}) VALUES ({ph})", rows)
     conn.commit()

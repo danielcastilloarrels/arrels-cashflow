@@ -137,6 +137,8 @@ def _load(table: str, cols: list[str]) -> pd.DataFrame:
             df[col] = 0.0 if col in _NUMERIC else ""
         if col in _NUMERIC:
             df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
+        else:
+            df[col] = df[col].fillna("")
     try:
         df = df.sort_values("id", key=lambda s: pd.to_numeric(s, errors="coerce").fillna(0))
     except Exception:
