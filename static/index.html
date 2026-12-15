@@ -1694,18 +1694,60 @@ async function deleteIvaAjuste(id){
 }
 
 // ── ESCENARIOS ────────────────────────────────────────────────────────────────
-let _scenData={};
-// ── ESCENARIOS STATE ──────────────────────────────────────────────────────────
-let _scenEnabled=new Set(); // project IDs included in scenario
+let _scenData={proyectos:[],flujos:[]};
+let _scenEnabled=new Set();
+let _escFC=[], _escBankTotal=0, _escConfPend=[];
 const PROJ_COLORS=['#2563eb','#16a34a','#d97706','#9333ea','#dc2626','#0891b2'];
 
 pages.escenarios=async()=>{
-  const res=await api.get('/api/escenarios');
-  _scenData=res;
-  // default: all projects enabled
-  _scenEnabled=new Set((res.proyectos||[]).map(p=>String(p.id)));
+  const [dashRes,confRes,cfgRes,ivaRes,scenRes]=await Promise.all([
+    api.get('/api/dashboard'), api.get('/api/conf'), api.get('/api/config'),
+    api.get('/api/iva'), api.get('/api/escenarios')
+  ]);
+  _escFC       = dashRes.forecast||[];
+  _escBankTotal= dashRes.bank_total||0;
+  _escConfPend = (confRes.data||[]).filter(r=>r.estado==='Pendiente');
+  _cfgLimit    = +(cfgRes.confirming_limit||150000);
+  _ivaData     = ivaRes.data||[];
+  _scenData    = scenRes;
+  const prevIds=_scenEnabled.size ? _scenEnabled : null;
+  _scenEnabled = new Set((scenRes.proyectos||[]).map(p=>String(p.id)));
+  if(prevIds) scenRes.proyectos.forEach(p=>{ if(!prevIds.has(String(p.id))) _scenEnabled.add(String(p.id)); });
   renderEscenarios();
 };
+
+// Cascada confirming→caja para 14 semanas.
+// extraByWeek: neto semanal adicional de proyectos seleccionados (+ entrada / - salida de caja)
+function _cascadeSim(fc, ivaByWeek, confPend, confLimit, bankTotal, extraByWeek={}){
+  let cash=bankTotal;
+  let enUso=confPend.reduce((s,r)=>s+(+r.importe||0),0);
+  return fc.map(w=>{
+    const wDate=new Date(w.semana+'T00:00:00');
+    const wEnd=new Date(wDate); wEnd.setDate(wEnd.getDate()+6);
+    const wEndStr=wEnd.toISOString().slice(0,10);
+    const confVenc=confPend.filter(r=>r.fecha_vto>=w.semana&&r.fecha_vto<=wEndStr)
+                           .reduce((s,r)=>s+(+r.pendiente||0),0);
+    const arAmt =(w.ingresos||0)+(extraByWeek[w.semana]||0);
+    const apAmt = w.pagos||0;
+    const ivaAmt= ivaByWeek[w.semana]||0;
+    // AR cobros + extras → caja
+    cash+=arAmt;
+    // Confirming vencimientos → libera límite, paga caja
+    enUso=Math.max(0,enUso-confVenc); cash-=confVenc;
+    // AP → confirming primero, luego caja
+    const sp1=Math.max(0,confLimit-enUso);
+    const apConf=Math.min(apAmt,sp1); enUso+=apConf; cash-=(apAmt-apConf);
+    // IVA → confirming primero, luego caja
+    const sp2=Math.max(0,confLimit-enUso);
+    const ivaConf=Math.min(ivaAmt,sp2); enUso+=ivaConf; cash-=(ivaAmt-ivaConf);
+    // Socios si caja negativa
+    const socios=Math.max(0,-cash); cash=Math.max(0,cash);
+    const confDisp=Math.max(0,confLimit-enUso);
+    return {label:w.label,semana:w.semana,
+      cash:Math.round(cash),confDisp:Math.round(confDisp),socios:Math.round(socios),
+      total:Math.round(cash+confDisp)};
+  });
+}
 
 // Snap any date string to Monday of that week (YYYY-MM-DD)
 function toMondayISO(dateStr){
@@ -1746,210 +1788,206 @@ function normalizeSemana(s){
 }
 
 function renderEscenarios(){
-  const {base=[],proyectos=[]}=_scenData;
-  // Normalize all flujo semana values before any comparison
+  const proyectos=_scenData.proyectos||[];
   const flujos=(_scenData.flujos||[]).map(f=>({...f,semana:normalizeSemana(f.semana)}));
 
-  // ── Project selector sidebar ───────────────────────────────────────────────
-  const projList=proyectos.length ? proyectos.map((p,i)=>{
-    const col=p.color||PROJ_COLORS[i%PROJ_COLORS.length];
-    const checked=_scenEnabled.has(String(p.id))?'checked':'';
-    return `<div class="escenario-proj-item">
-      <div style="display:flex;align-items:center;gap:10px">
-        <input type="checkbox" ${checked} onchange="toggleScen('${p.id}',this.checked)" style="width:16px;height:16px;accent-color:${col}">
-        <div class="proj-dot" style="background:${col}"></div>
-        <div><strong>${p.nombre}</strong><div style="font-size:11px;color:var(--gray)">${p.descripcion||''}</div></div>
-      </div>
-      <div style="display:flex;gap:6px">
-        <button class="btn btn-ghost" onclick="openAddFlujo('${p.id}','${p.nombre}')">+ Semana</button>
-        <button class="btn btn-danger" onclick="deleteProyecto('${p.id}')">✕</button>
-      </div>
-    </div>`;
-  }).join('') : '<div class="empty">Sin proyectos. Crea el primero.</div>';
-
-  // ── Chart data: grouped bars (Base / Proyectos / Neto total) ──────────────
-  const labels=base.map(w=>w.label);
-  const baseNeto=base.map(w=>w.neto);
-
-  // Delta from enabled projects per week
-  const projDelta=base.map(w=>{
-    return proyectos
-      .filter(p=>_scenEnabled.has(String(p.id)))
-      .reduce((sum,p)=>{
-        const wf=flujos.filter(f=>String(f.proyecto_id)===String(p.id) && f.semana===w.semana);
-        return sum + wf.reduce((s,f)=>s+(+f.ingresos||0)-(+f.gastos||0),0);
-      },0);
+  // ── IVA por semana ────────────────────────────────────────────────────────
+  const ivaByWeek={};
+  _ivaData.filter(d=>d.cuota>0).forEach(d=>{
+    const iso=_dateToISO(d.vto_hacienda); if(!iso) return;
+    ivaByWeek[_weekOf(iso)]=(ivaByWeek[_weekOf(iso)]||0)+d.cuota;
   });
-  const totalNeto=base.map((w,i)=>w.neto+projDelta[i]);
 
-  // Accumulated lines
-  let acumBase=0, acumTotal=0;
-  const acumBaseData=base.map(w=>{acumBase+=w.neto; return acumBase;});
-  const acumTotalData=base.map((w,i)=>{acumTotal+=totalNeto[i]; return acumTotal;});
+  // ── Simulación base (sin proyectos) ───────────────────────────────────────
+  const baseSim=_cascadeSim(_escFC,ivaByWeek,_escConfPend,_cfgLimit,_escBankTotal);
 
-  // ── Per-project tables (2.4) ───────────────────────────────────────────────
-  const projTables=proyectos.map((p,i)=>{
+  // ── Extra por semana de proyectos activos ─────────────────────────────────
+  const extraByWeek={};
+  proyectos.filter(p=>_scenEnabled.has(String(p.id))).forEach(p=>{
+    flujos.filter(f=>String(f.proyecto_id)===String(p.id)).forEach(f=>{
+      extraByWeek[f.semana]=(extraByWeek[f.semana]||0)+(+f.ingresos||0)-(+f.gastos||0);
+    });
+  });
+
+  // ── Simulación combinada (con proyectos activos) ───────────────────────────
+  const combSim=_cascadeSim(_escFC,ivaByWeek,_escConfPend,_cfgLimit,_escBankTotal,extraByWeek);
+
+  // ── Toggle chips ──────────────────────────────────────────────────────────
+  const chips=proyectos.length ? proyectos.map((p,i)=>{
+    const col=p.color||PROJ_COLORS[i%PROJ_COLORS.length];
+    const ena=_scenEnabled.has(String(p.id));
+    return `<button onclick="toggleScen('${p.id}',${!ena})" style="
+      display:inline-flex;align-items:center;gap:5px;padding:4px 12px;border-radius:20px;
+      border:2px solid ${col};background:${ena?col:'transparent'};
+      color:${ena?'#fff':col};font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap">
+      <span style="width:7px;height:7px;border-radius:50%;background:${ena?'rgba(255,255,255,0.7)':col};display:inline-block"></span>
+      ${p.nombre}
+    </button>`;
+  }).join('') : '';
+
+  // ── Tarjetas por proyecto ─────────────────────────────────────────────────
+  const projCards=proyectos.length ? proyectos.map((p,i)=>{
     const col=p.color||PROJ_COLORS[i%PROJ_COLORS.length];
     const pf=flujos.filter(f=>String(f.proyecto_id)===String(p.id)).sort((a,b)=>a.semana<b.semana?-1:1);
-    if(!pf.length) return `<div class="card" style="padding:16px 20px;margin-bottom:16px">
-      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
-        <div class="proj-dot" style="background:${col}"></div>
-        <strong>${p.nombre}</strong>
-      </div>
-      <div class="empty" style="padding:12px 0">Sin semanas registradas</div>
-    </div>`;
     const totalIng=pf.reduce((s,r)=>s+(+r.ingresos||0),0);
-    const totalGasto=pf.reduce((s,r)=>s+(+r.gastos||0),0);
-    const totalNeto=totalIng-totalGasto;
+    const totalGas=pf.reduce((s,r)=>s+(+r.gastos||0),0);
+    const totalNet=totalIng-totalGas;
     const rows=pf.map(r=>{
-      const neto=(+r.ingresos||0)-(+r.gastos||0);
+      const net=(+r.ingresos||0)-(+r.gastos||0);
       return `<tr>
         <td>${dateLabel(r.semana)}</td>
         <td class="td-num td-amt-pos">${fmt(+r.ingresos||0)}</td>
         <td class="td-num td-amt-neg">${fmt(+r.gastos||0)}</td>
-        <td class="td-num ${neto>=0?'td-amt-pos':'td-amt-neg'}">${fmt(neto)}</td>
+        <td class="td-num ${net>=0?'td-amt-pos':'td-amt-neg'}">${fmt(net)}</td>
         <td><button class="btn btn-danger" onclick="deleteFlujo('${r.id}')">✕</button></td>
       </tr>`;}).join('');
-    return `<div class="card" style="padding:16px 20px;margin-bottom:16px">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
-        <div style="display:flex;align-items:center;gap:8px">
-          <div class="proj-dot" style="background:${col}"></div>
-          <strong>${p.nombre}</strong>
+    const chartId=`chart-proj-${p.id}`;
+    return `<div class="card" style="padding:16px 20px;margin-bottom:14px">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+        <div style="display:flex;align-items:center;gap:10px">
+          <input type="checkbox" ${_scenEnabled.has(String(p.id))?'checked':''} onchange="toggleScen('${p.id}',this.checked)" style="width:15px;height:15px;accent-color:${col}">
+          <div style="width:10px;height:10px;border-radius:50%;background:${col};flex-shrink:0"></div>
+          <div><strong>${p.nombre}</strong>${p.descripcion?`<span style="font-size:11px;color:var(--gray);margin-left:8px">${p.descripcion}</span>`:''}
+          </div>
         </div>
-        <div style="display:flex;gap:16px;font-size:12px">
-          <span>Ingresos: <strong class="td-amt-pos">${fmt(totalIng)}</strong></span>
-          <span>Gastos: <strong class="td-amt-neg">${fmt(totalGasto)}</strong></span>
-          <span>Neto: <strong class="${totalNeto>=0?'td-amt-pos':'td-amt-neg'}">${fmt(totalNeto)}</strong></span>
+        <div style="display:flex;align-items:center;gap:14px">
+          <span style="font-size:12px">Ingresos <strong class="td-amt-pos">${fmt(totalIng)}</strong></span>
+          <span style="font-size:12px">Gastos <strong class="td-amt-neg">${fmt(totalGas)}</strong></span>
+          <span style="font-size:12px">Neto <strong class="${totalNet>=0?'td-amt-pos':'td-amt-neg'}">${fmt(totalNet)}</strong></span>
+          <button class="btn btn-ghost" style="font-size:11px;padding:3px 9px" onclick="openAddFlujo('${p.id}','${p.nombre}')">+ Semana</button>
+          <button class="btn btn-danger" style="padding:3px 7px" onclick="deleteProyecto('${p.id}')">✕</button>
         </div>
       </div>
-      <div class="tbl-wrap"><table>
-        <thead><tr><th>Semana</th><th class="td-num">Ingresos</th><th class="td-num">Gastos</th><th class="td-num">Neto</th><th></th></tr></thead>
+      ${pf.length ? `<div style="height:100px;margin-bottom:12px"><canvas id="${chartId}"></canvas></div>` : ''}
+      ${pf.length ? `<div class="tbl-wrap"><table>
+        <thead><tr><th>Semana</th><th class="td-num">Ingresos</th><th class="td-num">Gastos</th><th class="td-num">Neto semana</th><th></th></tr></thead>
         <tbody>${rows}</tbody>
-      </table></div>
+      </table></div>` : `<div class="empty" style="padding:10px 0">Sin semanas — pulsa "+ Semana" para añadir</div>`}
     </div>`;
-  }).join('');
+  }).join('') : `<div class="empty">Sin proyectos. Crea el primero con el botón de arriba.</div>`;
 
-  // ── Toggle chips (built before innerHTML) ─────────────────────────────────
-  const toggleChips = proyectos.length ? proyectos.map((p,i)=>{
-    const col=p.color||PROJ_COLORS[i%PROJ_COLORS.length];
-    const ena=_scenEnabled.has(String(p.id));
-    return `<button onclick="toggleScen('${p.id}',${!ena})" style="
-      display:inline-flex;align-items:center;gap:5px;padding:5px 14px;border-radius:20px;
-      border:2px solid ${col};background:${ena?col:'transparent'};
-      color:${ena?'#fff':col};font-size:12px;font-weight:600;cursor:pointer;
-      transition:background 0.15s,color 0.15s;white-space:nowrap">
-      <span style="width:7px;height:7px;border-radius:50%;background:${ena?'rgba(255,255,255,0.7)':col};display:inline-block"></span>
-      ${p.nombre}
-    </button>`;
-  }).join('') : '<span style="font-size:12px;color:var(--gray)">Sin proyectos</span>';
+  // ── KPIs comparativos ─────────────────────────────────────────────────────
+  const baseMin=baseSim.length?Math.min(...baseSim.map(s=>s.total)):0;
+  const combMin=combSim.length?Math.min(...combSim.map(s=>s.total)):0;
+  const deltaMin=combMin-baseMin;
+  const baseTotal0=baseSim.length?baseSim[0].total:0;
+  const combTotal0=combSim.length?combSim[0].total:0;
 
   document.getElementById('page-content').innerHTML=`
     <div class="page-top"><h1 class="page-title">Escenarios</h1></div>
 
-    <div class="card chart-card" style="margin-bottom:20px">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px">
-        <div>
-          <div class="section-title" style="margin-bottom:2px">Neto semanal — Base vs Proyectos</div>
-          <div style="font-size:11px;color:var(--gray)">
-            <span style="display:inline-block;width:10px;height:10px;background:#cbd5e1;border-radius:2px;vertical-align:middle;margin-right:3px"></span>Base semanal (eje izq.)&nbsp;
-            <span style="display:inline-block;width:10px;height:10px;background:rgba(37,99,235,0.65);border-radius:2px;vertical-align:middle;margin-right:3px;margin-left:8px"></span>Impacto proyectos (eje izq.)&nbsp;
-            <span style="border-bottom:2px dashed #9ca3af;display:inline-block;width:16px;vertical-align:middle;margin-right:3px;margin-left:8px"></span>Acum. base (eje dcha.)&nbsp;
-            <span style="border-bottom:2px solid #2563eb;display:inline-block;width:16px;vertical-align:middle;margin-right:3px;margin-left:8px"></span>Acum. con proyectos (eje dcha.)
-          </div>
-        </div>
-        <div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;max-width:60%">${toggleChips}</div>
-      </div>
-      <div style="height:320px"><canvas id="chart-esc-bars"></canvas></div>
+    <!-- BLOQUE 1: Posición base -->
+    <div class="section-title" style="margin-bottom:10px">Posición base · sin proyectos</div>
+    <div class="card chart-card" style="margin-bottom:24px">
+      <div style="height:260px"><canvas id="chart-esc-base"></canvas></div>
     </div>
 
-    <div style="display:grid;grid-template-columns:1fr 1.6fr;gap:20px;margin-bottom:24px">
-      <div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-          <div class="section-title" style="margin-bottom:0">Proyectos especiales</div>
-          <div style="display:flex;gap:6px">
-            <button class="btn btn-ghost" onclick="downloadPlantillaProyecto()" title="Descargar plantilla Excel">📄 Plantilla</button>
-            <button class="btn btn-ghost" onclick="openImportProyecto()">📥 Importar XLS</button>
-            <button class="btn btn-primary" onclick="openAddProyecto()">+ Proyecto</button>
-          </div>
-        </div>
-        <div class="escenario-proj-list">${projList}</div>
-      </div>
-      <div>
-        <div class="section-title">Resumen por proyecto (semanas activas)</div>
-        ${renderProyectosResumen()}
+    <!-- BLOQUE 2: Proyectos especiales -->
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+      <div class="section-title" style="margin-bottom:0">Proyectos especiales</div>
+      <div style="display:flex;gap:6px">
+        <button class="btn btn-ghost" onclick="downloadPlantillaProyecto()" title="Descargar plantilla Excel">📄 Plantilla</button>
+        <button class="btn btn-ghost" onclick="openImportProyecto()">📥 Importar XLS</button>
+        <button class="btn btn-primary" onclick="openAddProyecto()">+ Proyecto</button>
       </div>
     </div>
+    <div style="margin-bottom:24px">${projCards}</div>
 
-    <div class="section-title" style="margin-bottom:12px">Detalle por proyecto especial</div>
-    ${projTables||'<div class="empty">Crea un proyecto para ver su detalle</div>'}
-  `;
+    <!-- BLOQUE 3: Impacto combinado -->
+    <div class="section-title" style="margin-bottom:10px">Impacto combinado</div>
+    ${proyectos.length?`
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+      <span style="font-size:12px;color:var(--gray)">Proyectos activos:</span>
+      ${chips}
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:14px">
+      <div class="card" style="padding:14px 16px">
+        <div style="font-size:11px;color:var(--gray);margin-bottom:3px">Mínimo disponible base</div>
+        <div style="font-size:20px;font-weight:700;color:${baseMin<0?'var(--red)':'var(--blue)'}">${fmt(baseMin)}</div>
+      </div>
+      <div class="card" style="padding:14px 16px">
+        <div style="font-size:11px;color:var(--gray);margin-bottom:3px">Mínimo disponible con proyectos</div>
+        <div style="font-size:20px;font-weight:700;color:${combMin<0?'var(--red)':'var(--blue)'}">${fmt(combMin)}</div>
+      </div>
+      <div class="card" style="padding:14px 16px;border-top:3px solid ${deltaMin>=0?'var(--green)':'var(--red)'}">
+        <div style="font-size:11px;color:var(--gray);margin-bottom:3px">Diferencia mínimo</div>
+        <div style="font-size:20px;font-weight:700;color:${deltaMin>=0?'#16a34a':'var(--red)'}">${deltaMin>=0?'+':''}${fmt(deltaMin)}</div>
+      </div>
+    </div>` : '<div class="empty" style="margin-bottom:14px">Añade proyectos para ver el impacto combinado</div>'}
+    <div class="card chart-card" style="margin-bottom:24px">
+      <div style="height:260px"><canvas id="chart-esc-comb"></canvas></div>
+    </div>`;
 
-  // ── Draw combined chart (barras semanales + líneas acumuladas) ───────────────
-  if(base.length){
-    const ctx=document.getElementById('chart-esc-bars').getContext('2d');
-    if(currentChart){currentChart.destroy();currentChart=null;}
-    currentChart=new Chart(ctx,{
-      type:'bar',
-      data:{labels,datasets:[
-        // Barras — eje izquierdo (neto semanal)
-        {label:'Neto base (↑ eje izq.)',data:baseNeto,backgroundColor:'#cbd5e1',borderRadius:3,yAxisID:'y',order:3},
-        {label:'Impacto proyectos (↑ eje izq.)',data:projDelta,backgroundColor:projDelta.map(v=>v>=0?'rgba(37,99,235,0.65)':'rgba(220,38,38,0.65)'),borderRadius:3,yAxisID:'y',order:3},
-        // Líneas — eje derecho (posición acumulada)
-        {label:'Acumulado base (→ eje dcha.)',type:'line',data:acumBaseData,borderColor:'#9ca3af',borderDash:[5,3],backgroundColor:'transparent',borderWidth:1.8,pointRadius:0,yAxisID:'y2',order:1},
-        {label:'Acumulado con proyectos (→ eje dcha.)',type:'line',data:acumTotalData,borderColor:'#2563eb',backgroundColor:'rgba(37,99,235,0.07)',fill:true,borderWidth:2.5,pointRadius:0,yAxisID:'y2',order:1},
+  // ── Destruir charts anteriores ────────────────────────────────────────────
+  _extraCharts.forEach(c=>{try{c.destroy();}catch(e){}});
+  _extraCharts=[];
+
+  // ── Función helper para stacked-bar de disponibilidad ────────────────────
+  function _dispChart(canvasId, sim, extraDatasets=[]){
+    const el=document.getElementById(canvasId);
+    if(!el) return;
+    const ctx=el.getContext('2d');
+    const ch=new Chart(ctx,{type:'bar',
+      data:{labels:sim.map(s=>s.label),datasets:[
+        {label:'Caja',data:sim.map(s=>s.cash),backgroundColor:'rgba(22,163,74,0.75)',borderRadius:3,stack:'s'},
+        {label:'Confirming disponible',data:sim.map(s=>s.confDisp),backgroundColor:'rgba(37,99,235,0.65)',borderRadius:3,stack:'s'},
+        ...extraDatasets
       ]},
-      options:{
-        responsive:true,maintainAspectRatio:false,
+      options:{responsive:true,maintainAspectRatio:false,
         interaction:{mode:'index',intersect:false},
-        plugins:{
-          legend:{position:'bottom',labels:{boxWidth:12,font:{size:11},filter:i=>true}},
-          tooltip:{
-            callbacks:{
-              label:c=>c.dataset.label+': '+fmt(c.raw),
-              footer:items=>{
-                // Solo sumar las barras (eje y), no las líneas acumuladas (eje y2)
-                const bars=items.filter(c=>c.dataset.yAxisID==='y'||!c.dataset.yAxisID);
-                const total=bars.reduce((s,c)=>s+c.raw,0);
-                return bars.length>1?'Neto semana TOTAL: '+fmt(total):'';
-              }
+        plugins:{legend:{position:'bottom',labels:{boxWidth:12,font:{size:11}}},
+          tooltip:{callbacks:{
+            label:c=>c.dataset.label+': '+fmt(c.raw),
+            footer:items=>{
+              const t=items.filter(c=>c.dataset.stack==='s').reduce((s,c)=>s+c.raw,0);
+              return 'Total disponible: '+fmt(t);
             }
-          }
-        },
+          }}},
         scales:{
-          y:{position:'left',ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'},
-            title:{display:true,text:'Flujo semanal (barras)',font:{size:10},color:'#9ca3af'}},
-          y2:{position:'right',ticks:{callback:v=>fmt(v),font:{size:10}},grid:{drawOnChartArea:false},
-            title:{display:true,text:'Posición acumulada (líneas)',font:{size:10},color:'#2563eb'}},
-          x:{grid:{display:false},ticks:{font:{size:10}}}
-        }
-      }
-    });
+          y:{stacked:true,ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
+          x:{grid:{display:false},ticks:{font:{size:10},maxRotation:45,minRotation:30}}
+        }}});
+    _extraCharts.push(ch);
+  }
+
+  // Chart 1: Base
+  _dispChart('chart-esc-base', baseSim);
+
+  // Mini charts por proyecto
+  proyectos.forEach((p,i)=>{
+    const col=p.color||PROJ_COLORS[i%PROJ_COLORS.length];
+    const pf=flujos.filter(f=>String(f.proyecto_id)===String(p.id)).sort((a,b)=>a.semana<b.semana?-1:1);
+    if(!pf.length) return;
+    const el=document.getElementById(`chart-proj-${p.id}`);
+    if(!el) return;
+    const ctx=el.getContext('2d');
+    const ch=new Chart(ctx,{type:'bar',
+      data:{labels:pf.map(r=>dateLabel(r.semana)),datasets:[
+        {label:'Ingresos',data:pf.map(r=>+r.ingresos||0),backgroundColor:'rgba(22,163,74,0.75)',borderRadius:2},
+        {label:'Gastos',data:pf.map(r=>-(+r.gastos||0)),backgroundColor:'rgba(220,38,38,0.65)',borderRadius:2},
+      ]},
+      options:{responsive:true,maintainAspectRatio:false,
+        plugins:{legend:{display:false},
+          tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(Math.abs(c.raw))}}},
+        scales:{
+          y:{ticks:{callback:v=>fmt(Math.abs(v)),font:{size:9}},grid:{color:'#f3f4f6'}},
+          x:{grid:{display:false},ticks:{font:{size:9}}}
+        }}});
+    _extraCharts.push(ch);
+  });
+
+  // Chart 2: Combinado — stacked igual + línea base total para comparar
+  if(baseSim.length){
+    const baseTotal=baseSim.map(s=>s.total);
+    _dispChart('chart-esc-comb', combSim, [
+      {label:'Total base (referencia)',type:'line',data:baseTotal,
+        borderColor:'rgba(156,163,175,0.8)',borderDash:[5,3],backgroundColor:'transparent',
+        borderWidth:1.5,pointRadius:0,stack:undefined}
+    ]);
   }
 }
 
-function renderProyectosResumen(){
-  const {proyectos=[],flujos=[]}=_scenData;
-  if(!proyectos.length) return '<div class="empty">Sin proyectos</div>';
-  const rows=proyectos.map((p,i)=>{
-    const col=p.color||PROJ_COLORS[i%PROJ_COLORS.length];
-    const pf=flujos.filter(f=>String(f.proyecto_id)===String(p.id));
-    const ing=pf.reduce((s,r)=>s+(+r.ingresos||0),0);
-    const gas=pf.reduce((s,r)=>s+(+r.gastos||0),0);
-    const net=ing-gas;
-    const ena=_scenEnabled.has(String(p.id));
-    return `<tr>
-      <td><span class="proj-dot" style="background:${col};display:inline-block"></span> ${p.nombre}</td>
-      <td class="td-num td-amt-pos">${fmt(ing)}</td>
-      <td class="td-num td-amt-neg">${fmt(gas)}</td>
-      <td class="td-num ${net>=0?'td-amt-pos':'td-amt-neg'}">${fmt(net)}</td>
-      <td style="color:${ena?'#16a34a':'#9ca3af'};font-size:11px">${ena?'✓ Incluido':'— Excluido'}</td>
-    </tr>`;
-  }).join('');
-  return `<div class="tbl-wrap"><table>
-    <thead><tr><th>Proyecto</th><th class="td-num">Ingresos</th><th class="td-num">Gastos</th><th class="td-num">Neto</th><th>Estado</th></tr></thead>
-    <tbody>${rows}</tbody>
-  </table></div>`;
-}
+
 
 function toggleScen(projId, enabled){
   if(enabled) _scenEnabled.add(String(projId)); else _scenEnabled.delete(String(projId));
