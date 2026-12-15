@@ -185,7 +185,7 @@ def load_iva_ajustes()  -> pd.DataFrame: return _load("iva_ajustes",  IVA_AJUSTE
 def load_flows() -> pd.DataFrame:
     df = _load("flujos", FLOW_COLS)
     if not df.empty and "semana" in df.columns:
-        normalized = pd.to_datetime(df["semana"], errors="coerce", dayfirst=True).dt.strftime("%Y-%m-%d")
+        normalized = pd.to_datetime(df["semana"], errors="coerce", dayfirst=False).dt.strftime("%Y-%m-%d")
         df["semana"] = normalized.where(normalized.notna(), df["semana"])
     return df
 

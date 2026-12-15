@@ -325,7 +325,7 @@ function downloadXLS(data, filename) {
 // ── API ───────────────────────────────────────────────────────────────────────
 // ── API CACHE (precarga en segundo plano, invalida en escrituras) ─────────────
 const _apiCache = {};
-const _PREFETCH = ['/api/dashboard','/api/ar','/api/ap','/api/conf','/api/bank','/api/iva','/api/iva-ajustes','/api/proj','/api/flows'];
+const _PREFETCH = ['/api/dashboard','/api/ar','/api/ap','/api/conf','/api/bank','/api/iva','/api/iva-ajustes','/api/proj','/api/flows','/api/escenarios'];
 function prefetchAll(){
   _PREFETCH.forEach(url=>{
     fetch(url).then(r=>r.ok?r.json():null).then(d=>{ if(d) _apiCache[url]=d; }).catch(()=>{});
