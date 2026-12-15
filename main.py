@@ -297,6 +297,19 @@ async def delete_conf(row_id: str):
     save_conf(df)
     return {"ok": True}
 
+@app.put("/api/conf/{row_id}")
+async def put_conf(row_id: str, request: Request):
+    body = await request.json()
+    df = load_conf()
+    idx = df[df["id"].astype(str) == row_id].index
+    if idx.empty:
+        raise HTTPException(404, "Row not found")
+    for k, v in body.items():
+        if k in df.columns:
+            df.at[idx[0], k] = v
+    save_conf(df)
+    return {"ok": True, "data": df_to_records(df)}
+
 # ── BANCOS ────────────────────────────────────────────────────────────────────
 @app.get("/api/bancos")
 async def get_bancos():

@@ -599,7 +599,7 @@ function _arRows(data){
       <td class="td-num">${fmt(r.base_imponible)}</td><td class="td-num">${fmt(r.iva)}</td>
       <td class="td-num">${fmt(r.total)}</td><td class="td-num ${r.pendiente>0?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
       <td>${statusBadge(est)}</td>
-      <td><button class="btn btn-danger" onclick="deleteAR('${r.id}')">✕</button></td>
+      <td style="white-space:nowrap"><button class="btn btn-ghost" style="padding:2px 6px;font-size:12px" onclick="editAR('${r.id}')">✎</button> <button class="btn btn-danger" onclick="deleteAR('${r.id}')">✕</button></td>
     </tr>`;}).join('');
 }
 function _arThead(){
@@ -674,7 +674,7 @@ function _apRows(data){
       <td class="td-num">${+r.aranceles>0?fmt(r.aranceles):'—'}</td>
       <td class="td-num">${fmt(r.total)}</td><td class="td-num ${r.pendiente>0?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
       <td>${statusBadge(est)}</td>
-      <td><button class="btn btn-danger" onclick="deleteAP('${r.id}')">✕</button></td>
+      <td style="white-space:nowrap"><button class="btn btn-ghost" style="padding:2px 6px;font-size:12px" onclick="editAP('${r.id}')">✎</button> <button class="btn btn-danger" onclick="deleteAP('${r.id}')">✕</button></td>
     </tr>`;}).join('');
 }
 function _apThead(){
@@ -745,7 +745,7 @@ function _cfRows(data){
     <td>${dateLabel(r.fecha_pago)}</td><td>${r.plazo_dias||'—'}</td><td>${dateLabel(r.fecha_vto)}</td>
     <td class="td-num">${fmt(r.importe)}</td><td class="td-num ${venc?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
     <td>${statusBadge(est)}</td>
-    <td><button class="btn btn-danger" onclick="deleteConf('${r.id}')">✕</button></td>
+    <td style="white-space:nowrap"><button class="btn btn-ghost" style="padding:2px 6px;font-size:12px" onclick="editConf('${r.id}')">✎</button> <button class="btn btn-danger" onclick="deleteConf('${r.id}')">✕</button></td>
   </tr>`;}).join('');
 }
 function _cfThead(){
@@ -806,6 +806,113 @@ function applyCFF(){
 async function deleteAR(id){ if(!confirm('¿Eliminar?')) return; await api.del('/api/ar/'+id); _arData=_arData.filter(r=>r.id!=id); document.getElementById('tab-ar').innerHTML=renderARTab(); }
 async function deleteAP(id){ if(!confirm('¿Eliminar?')) return; await api.del('/api/ap/'+id); _apData=_apData.filter(r=>r.id!=id); document.getElementById('tab-ap').innerHTML=renderAPTab(); }
 async function deleteConf(id){ if(!confirm('¿Eliminar?')) return; await api.del('/api/conf/'+id); _confData=_confData.filter(r=>r.id!=id); document.getElementById('tab-conf').innerHTML=renderConfTab(); }
+
+// ── EDIT AR ───────────────────────────────────────────────────────────────────
+function editAR(id){
+  const r=_arData.find(x=>String(x.id)===String(id)); if(!r) return;
+  const cats=(_arMeta.categorias||[]).map(c=>`<option${r.categoria===c?' selected':''}>${c}</option>`).join('');
+  const ivas=(_arMeta.iva||[]).map(i=>`<option${String(r.pct_iva||'')===String(i)?' selected':''}>${i}</option>`).join('');
+  const ests=(_arMeta.estados||[]).map(e=>`<option${r.estado===e?' selected':''}>${e}</option>`).join('');
+  const isoDate=d=>{ if(!d) return ''; const p=String(d).split('/'); if(p.length===3) return `${p[2]}-${p[1].padStart(2,'0')}-${p[0].padStart(2,'0')}`; return d.slice?d.slice(0,10):d; };
+  openModal(`Editar AR #${r.id}`,`<form onsubmit="saveAR(event,'${id}')">
+    <div class="form-row"><div class="form-group"><label class="form-label">Cliente *</label><input class="form-input" name="cliente" value="${r.cliente||''}" required></div>
+    <div class="form-group"><label class="form-label">Nº Factura</label><input class="form-input" name="nro_factura" value="${r.nro_factura||''}"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Categoría</label><select class="form-input" name="categoria">${cats}</select></div>
+    <div class="form-group"><label class="form-label">IVA %</label><select class="form-input" name="pct_iva">${ivas}</select></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Fecha factura</label><input class="form-input" type="date" name="fecha_factura" value="${isoDate(r.fecha_factura)}"></div>
+    <div class="form-group"><label class="form-label">Fecha vto</label><input class="form-input" type="date" name="fecha_vto" value="${isoDate(r.fecha_vto)}"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Base imponible</label><input class="form-input" type="number" step="0.01" name="base_imponible" value="${r.base_imponible||0}"></div>
+    <div class="form-group"><label class="form-label">Cobrado</label><input class="form-input" type="number" step="0.01" name="cobrado" value="${r.cobrado||0}"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Estado</label><select class="form-input" name="estado">${ests}</select></div>
+    <div class="form-group"><label class="form-label">Notas</label><input class="form-input" name="notas" value="${r.notas||''}"></div></div>
+    <div class="form-actions"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Guardar</button></div>
+  </form>`);
+}
+async function saveAR(e,id){
+  e.preventDefault();
+  const fd=new FormData(e.target); const row=Object.fromEntries(fd);
+  const base=parseFloat(row.base_imponible)||0;
+  const pctIva=parseFloat(row.pct_iva)||0;
+  const cobrado=parseFloat(row.cobrado)||0;
+  row.iva=+(base*pctIva/100).toFixed(2);
+  row.total=+(base+row.iva).toFixed(2);
+  row.pendiente=+(row.total-cobrado).toFixed(2);
+  // Convert dates from ISO to DD/MM/YYYY for storage
+  const fmtD=d=>{ if(!d) return ''; const p=d.split('-'); return `${p[2]}/${p[1]}/${p[0]}`; };
+  if(row.fecha_factura) row.fecha_factura=fmtD(row.fecha_factura);
+  if(row.fecha_vto) row.fecha_vto=fmtD(row.fecha_vto);
+  const res=await api.put('/api/ar/'+id, row);
+  _arData=res.data; closeModal();
+  document.getElementById('tab-ar').innerHTML=renderARTab();
+}
+
+// ── EDIT AP ───────────────────────────────────────────────────────────────────
+function editAP(id){
+  const r=_apData.find(x=>String(x.id)===String(id)); if(!r) return;
+  const cats=(_apMeta.categorias||[]).map(c=>`<option${r.categoria===c?' selected':''}>${c}</option>`).join('');
+  const ivas=(_apMeta.iva||[]).map(i=>`<option${String(r.pct_iva||'')===String(i)?' selected':''}>${i}</option>`).join('');
+  const ests=(_apMeta.estados||[]).map(e=>`<option${r.estado===e?' selected':''}>${e}</option>`).join('');
+  const isoDate=d=>{ if(!d) return ''; const p=String(d).split('/'); if(p.length===3) return `${p[2]}-${p[1].padStart(2,'0')}-${p[0].padStart(2,'0')}`; return d.slice?d.slice(0,10):d; };
+  openModal(`Editar AP #${r.id}`,`<form onsubmit="saveAP(event,'${id}')">
+    <div class="form-row"><div class="form-group"><label class="form-label">Proveedor *</label><input class="form-input" name="proveedor" value="${r.proveedor||''}" required></div>
+    <div class="form-group"><label class="form-label">Nº Factura</label><input class="form-input" name="nro_factura" value="${r.nro_factura||''}"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Categoría</label><select class="form-input" name="categoria">${cats}</select></div>
+    <div class="form-group"><label class="form-label">IVA %</label><select class="form-input" name="pct_iva">${ivas}</select></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Fecha factura</label><input class="form-input" type="date" name="fecha_factura" value="${isoDate(r.fecha_factura)}"></div>
+    <div class="form-group"><label class="form-label">Fecha vto</label><input class="form-input" type="date" name="fecha_vto" value="${isoDate(r.fecha_vto)}"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Base imponible</label><input class="form-input" type="number" step="0.01" name="base_imponible" value="${r.base_imponible||0}"></div>
+    <div class="form-group"><label class="form-label">Aranceles</label><input class="form-input" type="number" step="0.01" name="aranceles" value="${r.aranceles||0}"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Pagado</label><input class="form-input" type="number" step="0.01" name="pagado" value="${r.pagado||0}"></div>
+    <div class="form-group"><label class="form-label">Estado</label><select class="form-input" name="estado">${ests}</select></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Autorización</label><select class="form-input" name="autorizacion"><option${r.autorizacion==='Sí'?' selected':''}>Sí</option><option${r.autorizacion==='No'?' selected':''}>No</option></select></div>
+    <div class="form-group"><label class="form-label">Fecha pago real</label><input class="form-input" type="date" name="fecha_pago_real" value="${isoDate(r.fecha_pago_real)}"></div></div>
+    <div class="form-row single"><div class="form-group"><label class="form-label">Notas</label><input class="form-input" name="notas" value="${r.notas||''}"></div></div>
+    <div class="form-actions"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Guardar</button></div>
+  </form>`);
+}
+async function saveAP(e,id){
+  e.preventDefault();
+  const fd=new FormData(e.target); const row=Object.fromEntries(fd);
+  const base=parseFloat(row.base_imponible)||0;
+  const pctIva=parseFloat(row.pct_iva)||0;
+  const aranceles=parseFloat(row.aranceles)||0;
+  const pagado=parseFloat(row.pagado)||0;
+  row.iva=+(base*pctIva/100).toFixed(2);
+  row.total=+(base+row.iva+aranceles).toFixed(2);
+  row.pendiente=+(row.total-pagado).toFixed(2);
+  const fmtD=d=>{ if(!d) return ''; const p=d.split('-'); return `${p[2]}/${p[1]}/${p[0]}`; };
+  if(row.fecha_factura) row.fecha_factura=fmtD(row.fecha_factura);
+  if(row.fecha_vto) row.fecha_vto=fmtD(row.fecha_vto);
+  if(row.fecha_pago_real) row.fecha_pago_real=fmtD(row.fecha_pago_real);
+  const res=await api.put('/api/ap/'+id, row);
+  _apData=res.data; closeModal();
+  document.getElementById('tab-ap').innerHTML=renderAPTab();
+}
+
+// ── EDIT CONFIRMING ───────────────────────────────────────────────────────────
+function editConf(id){
+  const r=_confData.find(x=>String(x.id)===String(id)); if(!r) return;
+  const isoDate=d=>{ if(!d) return ''; const p=String(d).split('/'); if(p.length===3) return `${p[2]}-${p[1].padStart(2,'0')}-${p[0].padStart(2,'0')}`; return d.slice?d.slice(0,10):d; };
+  openModal(`Editar Confirming #${r.id}`,`<form onsubmit="saveConf(event,'${id}')">
+    <div class="form-row"><div class="form-group"><label class="form-label">Proveedor *</label><input class="form-input" name="proveedor" value="${r.proveedor||''}" required></div>
+    <div class="form-group"><label class="form-label">Nº Factura</label><input class="form-input" name="nro_factura" value="${r.nro_factura||''}"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Fecha pago</label><input class="form-input" type="date" name="fecha_pago" value="${isoDate(r.fecha_pago)}"></div>
+    <div class="form-group"><label class="form-label">Plazo días</label><input class="form-input" type="number" name="plazo_dias" value="${r.plazo_dias||90}"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Importe</label><input class="form-input" type="number" step="0.01" name="importe" value="${r.importe||0}"></div>
+    <div class="form-group"><label class="form-label">Pendiente</label><input class="form-input" type="number" step="0.01" name="pendiente" value="${r.pendiente||0}"></div></div>
+    <div class="form-row single"><div class="form-group"><label class="form-label">Estado</label><select class="form-input" name="estado"><option${r.estado==='Pendiente'?' selected':''}>Pendiente</option><option${r.estado==='Pagado'?' selected':''}>Pagado</option><option${r.estado==='Vencido'?' selected':''}>Vencido</option></select></div></div>
+    <div class="form-actions"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Guardar</button></div>
+  </form>`);
+}
+async function saveConf(e,id){
+  e.preventDefault();
+  const fd=new FormData(e.target); const row=Object.fromEntries(fd);
+  const fmtD=d=>{ if(!d) return ''; const p=d.split('-'); return `${p[2]}/${p[1]}/${p[0]}`; };
+  if(row.fecha_pago) row.fecha_pago=fmtD(row.fecha_pago);
+  const res=await api.put('/api/conf/'+id, row);
+  _confData=res.data; closeModal();
+  document.getElementById('tab-conf').innerHTML=renderConfTab();
+}
 
 function openARForm(){
   const cats=(_arMeta.categorias||[]).map(c=>`<option>${c}</option>`).join('');
