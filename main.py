@@ -31,10 +31,14 @@ from utils.data import (
 )
 
 def _warmup():
-    """Carga todas las hojas en caché (se ejecuta en un hilo)."""
+    """Carga todas las hojas en caché en paralelo."""
+    import concurrent.futures
+    fns = [load_ar, load_ap, load_conf, load_bank, load_proj, load_flows, load_iva_ajustes]
     try:
-        load_ar(); load_ap(); load_conf(); load_bank(); load_proj(); load_flows()
-        logger.info("Cache warmup completado")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=7) as pool:
+            futures = [pool.submit(fn) for fn in fns]
+            concurrent.futures.wait(futures, timeout=60)
+        logger.info("Cache warmup completado en paralelo")
     except Exception as e:
         logger.warning("Cache warmup falló: %s", e)
 
@@ -83,11 +87,16 @@ async def index():
     )
 
 # ── HELPERS ───────────────────────────────────────────────────────────────────
+_CACHE_HEADERS = {"Cache-Control": "public, max-age=60, stale-while-revalidate=120"}
+
 def df_to_records(df: pd.DataFrame) -> list[dict]:
     return df.where(pd.notna(df), None).to_dict(orient="records")
 
 def fmt(val: float) -> str:
     return f"{val:,.0f} €".replace(",", ".")
+
+def cached_json(data: dict) -> JSONResponse:
+    return JSONResponse(content=data, headers=_CACHE_HEADERS)
 
 # ── DASHBOARD ─────────────────────────────────────────────────────────────────
 @app.get("/api/dashboard")
@@ -138,7 +147,7 @@ async def dashboard():
     # Forecast
     fc_records = fc.to_dict(orient="records")
 
-    return {
+    return cached_json({
         "bank_total": round(bank_total, 2),
         "bank_by_cuenta": bank_by_cuenta,
         "ar_pendiente": round(ar_pend, 2),
@@ -152,18 +161,18 @@ async def dashboard():
         "forecast": fc_records,
         "week": f"Semana {today.isocalendar()[1]}",
         "today": today.isoformat(),
-    }
+    })
 
 # ── AR (Cobros) ───────────────────────────────────────────────────────────────
 @app.get("/api/ar")
 async def get_ar():
-    return {
+    return cached_json({
         "data": df_to_records(load_ar()),
         "meta": {
             "categorias": AR_CATEGORIAS, "dias_vto": AR_DIAS_VTO,
             "iva": AR_IVA, "estados": AR_ESTADOS,
         }
-    }
+    })
 
 @app.post("/api/ar")
 async def post_ar(request: Request):
@@ -194,13 +203,13 @@ async def put_ar(row_id: str, request: Request):
 # ── AP (Pagos) ────────────────────────────────────────────────────────────────
 @app.get("/api/ap")
 async def get_ap():
-    return {
+    return cached_json({
         "data": df_to_records(load_ap()),
         "meta": {
             "categorias": AP_CATEGORIAS, "dias_vto": AP_DIAS_VTO,
             "iva": AP_IVA, "estados": AP_ESTADOS, "autorizacion": AP_AUTORIZACION,
         }
-    }
+    })
 
 @app.post("/api/ap")
 async def post_ap(request: Request):
@@ -231,7 +240,7 @@ async def put_ap(row_id: str, request: Request):
 # ── CONFIRMING ────────────────────────────────────────────────────────────────
 @app.get("/api/conf")
 async def get_conf():
-    return {"data": df_to_records(load_conf()), "meta": {"estados": CONF_ESTADOS}}
+    return cached_json({"data": df_to_records(load_conf()), "meta": {"estados": CONF_ESTADOS}})
 
 @app.post("/api/conf")
 async def post_conf(request: Request):
@@ -249,7 +258,7 @@ async def delete_conf(row_id: str):
 # ── BANCOS ────────────────────────────────────────────────────────────────────
 @app.get("/api/bancos")
 async def get_bancos():
-    return {"data": df_to_records(load_bank()), "meta": {"cuentas": BANK_CUENTAS}}
+    return cached_json({"data": df_to_records(load_bank()), "meta": {"cuentas": BANK_CUENTAS}})
 
 @app.post("/api/bancos")
 async def post_banco(request: Request):
@@ -330,7 +339,7 @@ async def get_iva():
 
 @app.get("/api/iva-ajustes")
 async def get_iva_ajustes():
-    return {"data": df_to_records(load_iva_ajustes())}
+    return cached_json({"data": df_to_records(load_iva_ajustes())})
 
 @app.post("/api/iva-ajustes")
 async def post_iva_ajuste(req: Request):
