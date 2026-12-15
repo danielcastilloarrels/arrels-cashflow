@@ -1044,57 +1044,149 @@ async function submitConf(e){
 
 // ── FINANCIACIÓN ──────────────────────────────────────────────────────────────
 pages.financiacion=async()=>{
-  const [confRes, dash, cfgRes]=await Promise.all([api.get('/api/conf'), api.get('/api/dashboard'), api.get('/api/config')]);
+  const [confRes, dash, cfgRes, ivaRes]=await Promise.all([
+    api.get('/api/conf'), api.get('/api/dashboard'), api.get('/api/config'), api.get('/api/iva')
+  ]);
   const conf=confRes.data;
   const fc=dash.forecast||[];
   const bankTotal=dash.bank_total||0;
   const confLimit=cfgRes.confirming_limit||150000;
+  const ivaData=ivaRes.data||[];
 
-  const enUso=conf.filter(r=>r.estado==='Pendiente').reduce((s,r)=>s+(+r.importe||0),0);
-  const pendTotal=conf.filter(r=>r.estado==='Pendiente').reduce((s,r)=>s+(+r.pendiente||0),0);
-  const disponible=confLimit-enUso;
+  // ── Estado actual confirming ───────────────────────────────────────────────
+  const confPend=conf.filter(r=>r.estado==='Pendiente');
+  const enUso=confPend.reduce((s,r)=>s+(+r.importe||0),0);
   const utilPct=confLimit>0?Math.round(enUso/confLimit*100):0;
 
-  // Vencimientos de confirming agrupados por semana del forecast
-  const vencByWeek=fc.map(w=>{
-    const wEnd=new Date(w.semana+'T00:00:00');
-    wEnd.setDate(wEnd.getDate()+6);
-    const wEndStr=wEnd.toISOString().slice(0,10);
-    return conf.filter(r=>r.estado==='Pendiente'&&r.fecha_vto>=w.semana&&r.fecha_vto<=wEndStr)
-               .reduce((s,r)=>s+(+r.pendiente||0),0);
+  // Próximos vencimientos de confirming (top 8 por fecha)
+  const proxVenc=confPend.filter(r=>r.fecha_vto).sort((a,b)=>a.fecha_vto<b.fecha_vto?-1:1).slice(0,8);
+
+  // ── Helper: semana que contiene una fecha ISO ──────────────────────────────
+  const _weekOf=isoDate=>{
+    if(!isoDate) return '';
+    const d=new Date(isoDate+'T00:00:00');
+    const day=d.getDay(); const diff=day===0?-6:1-day;
+    d.setDate(d.getDate()+diff);
+    return d.toISOString().slice(0,10);
+  };
+
+  // ── IVA a ingresar → asignar a la semana del vto_hacienda ─────────────────
+  const ivaPayByWeek={};
+  ivaData.filter(d=>d.cuota>0).forEach(d=>{
+    const vtoISO=_dateToISO(d.vto_hacienda);
+    if(!vtoISO) return;
+    const wk=_weekOf(vtoISO);
+    ivaPayByWeek[wk]=(ivaPayByWeek[wk]||0)+d.cuota;
   });
 
-  // Próximos vencimientos relevantes (top 8 con mayor importe pendiente)
-  const proxVenc=conf.filter(r=>r.estado==='Pendiente'&&r.fecha_vto)
-    .sort((a,b)=>a.fecha_vto<b.fecha_vto?-1:1).slice(0,8);
+  // ── Vencimientos de confirming por semana ──────────────────────────────────
+  const confVencByWeek=fc.map(w=>{
+    const wEnd=new Date(w.semana+'T00:00:00'); wEnd.setDate(wEnd.getDate()+6);
+    const wEndStr=wEnd.toISOString().slice(0,10);
+    return confPend.filter(r=>r.fecha_vto>=w.semana&&r.fecha_vto<=wEndStr)
+                   .reduce((s,r)=>s+(+r.pendiente||0),0);
+  });
 
-  // Disponibilidad proyectada: saldo actual + neto acumulado forecast
-  const dispData=fc.map((w,i)=>bankTotal+(fc.slice(0,i+1).reduce((s,x)=>s+x.neto,0)));
+  // ── Simulación semana a semana ─────────────────────────────────────────────
+  // Lógica:
+  //   1. AR cobros → caja
+  //   2. AP pagos + IVA a ingresar → primero confirming disponible, luego caja
+  //   3. Vencimientos confirming → solo caja (si negativa → aportación socios)
+  let cash=bankTotal;
+  let confOut=enUso; // importe confirming actualmente dispuesto
+
+  const sim=fc.map((w,i)=>{
+    // 1. Cobros AR
+    cash+=w.ingresos;
+
+    // 2a. AP pagos → confirming primero, luego caja
+    const apAmt=w.pagos;
+    const sp1=Math.max(0, confLimit-confOut);
+    const apConf=Math.min(apAmt, sp1);
+    confOut+=apConf;
+    cash-=(apAmt-apConf);
+
+    // 2b. IVA a ingresar (si hay vencimiento esta semana) → misma cascada
+    const ivaAmt=ivaPayByWeek[w.semana]||0;
+    const sp2=Math.max(0, confLimit-confOut);
+    const ivaConf=Math.min(ivaAmt, sp2);
+    confOut+=ivaConf;
+    cash-=(ivaAmt-ivaConf);
+
+    // 3. Vencimientos confirming → solo caja; confOut baja (libera línea)
+    const confRepay=confVencByWeek[i];
+    confOut=Math.max(0, confOut-confRepay);
+    cash-=confRepay;
+
+    // Si caja negativa → aportación de socios
+    let socios=0;
+    if(cash<0){ socios=-cash; cash=0; }
+
+    return {
+      label:w.label, semana:w.semana,
+      cash:Math.round(cash),
+      confOut:Math.round(Math.max(0,confOut)),
+      confDisp:Math.round(Math.max(0,confLimit-confOut)),
+      totalDisp:Math.round(cash+Math.max(0,confLimit-confOut)),
+      socios:Math.round(socios),
+      apConf:Math.round(apConf), apCaja:Math.round(apAmt-apConf),
+      ivaConf:Math.round(ivaConf), ivaCaja:Math.round(ivaAmt-ivaConf),
+      confRepay:Math.round(confRepay),
+    };
+  });
+
+  const minCash=sim.length?Math.min(...sim.map(s=>s.cash)):cash;
+  const minCashWeek=sim.find(s=>s.cash===minCash)||{label:'—'};
+  const totalSocios=sim.reduce((s,x)=>s+x.socios,0);
+  const confDispActual=confLimit-enUso;
 
   document.getElementById('page-content').innerHTML=`
     <div class="page-top"><h1 class="page-title">Financiación</h1></div>
-    <div class="kpi-row">
+
+    <div class="kpi-row" style="grid-template-columns:repeat(5,1fr)">
       <div class="kpi-card">
-        <div class="kpi-label">Límite línea confirming</div>
+        <div class="kpi-label">Límite confirming</div>
         <div class="kpi-value">${fmt(confLimit)}</div>
-        <div style="margin-top:6px"><button class="btn btn-sm" onclick="editConfLimit()">Editar</button></div>
+        <div style="margin-top:6px"><button class="btn btn-ghost" style="font-size:11px;padding:4px 10px" onclick="editConfLimit()">Editar</button></div>
       </div>
-      <div class="kpi-card"><div class="kpi-label">En uso</div><div class="kpi-value">${fmt(enUso)}</div></div>
-      <div class="kpi-card"><div class="kpi-label">Disponible</div><div class="kpi-value ${disponible>=0?'':'neg'}">${fmt(disponible)}</div></div>
-      <div class="kpi-card"><div class="kpi-label">% Utilización</div><div class="kpi-value">${utilPct}%</div></div>
+      <div class="kpi-card"><div class="kpi-label">Confirming dispuesto</div><div class="kpi-value">${fmt(enUso)}</div><div class="kpi-sub">${utilPct}% utilizado</div></div>
+      <div class="kpi-card"><div class="kpi-label">Disponible confirming</div><div class="kpi-value ${confDispActual<0?'td-amt-neg':''}">${fmt(confDispActual)}</div></div>
+      <div class="kpi-card"><div class="kpi-label">Mínimo caja proyectado</div><div class="kpi-value ${minCash<0?'td-amt-neg':minCash<20000?'td-amt-neg':''}">${fmt(minCash)}</div><div class="kpi-sub">semana ${minCashWeek.label}</div></div>
+      <div class="kpi-card"><div class="kpi-label">Aportación socios necesaria</div><div class="kpi-value ${totalSocios>0?'td-amt-neg':''}">${totalSocios>0?fmt(totalSocios):'No necesaria'}</div></div>
     </div>
+
+    <div style="margin-bottom:8px;padding:10px 14px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;font-size:12px;color:#1e40af;line-height:1.6">
+      <strong>Lógica de financiación:</strong>
+      Cobros AR → caja &nbsp;·&nbsp;
+      AP + IVA a ingresar → primero confirming disponible, luego caja &nbsp;·&nbsp;
+      Vencimientos confirming → solo caja (si insuficiente → aportación socios)
+    </div>
+
+    <div class="card chart-card" style="margin-bottom:16px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+        <div class="section-title" style="margin:0">Disponibilidad proyectada</div>
+        <div style="display:flex;gap:16px;font-size:11px;color:var(--gray)">
+          <span style="color:#2563eb;font-weight:600">— Caja</span>
+          <span style="color:#16a34a;font-weight:600">— Total disponible (caja + confirming libre)</span>
+          ${totalSocios>0?'<span style="color:#dc2626;font-weight:600">█ Aportación socios</span>':''}
+        </div>
+      </div>
+      <div style="height:240px"><canvas id="chart-fin-disp"></canvas></div>
+    </div>
+
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px">
       <div class="card chart-card">
-        <div class="section-title">Vencimientos de confirming por semana</div>
+        <div class="section-title">Vencimientos confirming por semana</div>
         <div class="chart-wrap"><canvas id="chart-fin-venc"></canvas></div>
       </div>
       <div class="card chart-card">
-        <div class="section-title">Disponibilidad proyectada (saldo + neto acumulado)</div>
-        <div class="chart-wrap"><canvas id="chart-fin-disp"></canvas></div>
+        <div class="section-title">Confirming disponible proyectado</div>
+        <div class="chart-wrap"><canvas id="chart-fin-confdisp"></canvas></div>
       </div>
     </div>
+
     <div class="card" style="padding:16px 20px">
-      <div class="section-title">Próximos vencimientos relevantes</div>
+      <div class="section-title">Próximos vencimientos de confirming</div>
       <div class="tbl-wrap"><table>
         <thead><tr><th>Proveedor</th><th>Factura</th><th>F.Vto</th><th class="td-num">Pendiente</th><th>Estado</th></tr></thead>
         <tbody>${proxVenc.map(r=>{const v=isVencido(r.fecha_vto,r.estado);return`<tr>
@@ -1105,24 +1197,39 @@ pages.financiacion=async()=>{
       </table></div>
     </div>`;
 
-  const opts=(color,fill=false)=>({responsive:true,maintainAspectRatio:false,
-    plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
-    scales:{y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},x:{grid:{display:false},ticks:{font:{size:10}}}}});
+  const sharedOpts={responsive:true,maintainAspectRatio:false,
+    interaction:{mode:'index',intersect:false},
+    plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>c.raw!==0?c.dataset.label+': '+fmt(c.raw):null}}},
+    scales:{y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},x:{grid:{display:false},ticks:{font:{size:10}}}}};
 
+  // Chart 1: Disponibilidad proyectada — caja + total disponible + socios
+  const dispCtx=document.getElementById('chart-fin-disp').getContext('2d');
+  new Chart(dispCtx,{type:'bar',
+    data:{labels:sim.map(s=>s.label),datasets:[
+      {label:'Aportación socios',type:'bar',data:sim.map(s=>s.socios),
+        backgroundColor:'rgba(220,38,38,.65)',borderRadius:3,yAxisID:'y',order:3},
+      {label:'Caja',type:'line',data:sim.map(s=>s.cash),
+        borderColor:'#2563eb',backgroundColor:'rgba(37,99,235,0.07)',fill:true,
+        borderWidth:2.5,pointRadius:0,yAxisID:'y',order:1},
+      {label:'Total disponible (caja + confirming libre)',type:'line',data:sim.map(s=>s.totalDisp),
+        borderColor:'#16a34a',backgroundColor:'transparent',
+        borderWidth:2,borderDash:[5,3],pointRadius:0,yAxisID:'y',order:2},
+    ]},
+    options:{...sharedOpts,
+      plugins:{...sharedOpts.plugins,
+        tooltip:{callbacks:{label:c=>c.raw!==0?c.dataset.label+': '+fmt(c.raw):null}}}}});
+
+  // Chart 2: Vencimientos confirming
   new Chart(document.getElementById('chart-fin-venc').getContext('2d'),{type:'bar',
-    data:{labels:fc.map(w=>w.label),datasets:[{label:'Confirming',data:vencByWeek,
-      backgroundColor:vencByWeek.map(v=>v>0?'rgba(217,119,6,.75)':'rgba(203,213,225,.4)'),borderRadius:3}]},
-    options:opts()});
+    data:{labels:sim.map(s=>s.label),datasets:[{label:'Vencimiento confirming',data:confVencByWeek,
+      backgroundColor:confVencByWeek.map(v=>v>0?'rgba(217,119,6,.75)':'rgba(203,213,225,.3)'),borderRadius:3}]},
+    options:sharedOpts});
 
-  new Chart(document.getElementById('chart-fin-disp').getContext('2d'),{type:'line',
-    data:{labels:fc.map(w=>w.label),datasets:[{label:'Disponibilidad',data:dispData,
-      borderColor:'#2563eb',backgroundColor:'rgba(37,99,235,0.08)',fill:true,
-      borderWidth:2.5,pointRadius:0,pointHoverRadius:4}]},
-    options:{...opts(),interaction:{mode:'index',intersect:false},
-      plugins:{legend:{display:false},
-      tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
-      scales:{y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
-        x:{grid:{display:false},ticks:{font:{size:10}}}}}});
+  // Chart 3: Confirming disponible proyectado
+  new Chart(document.getElementById('chart-fin-confdisp').getContext('2d'),{type:'line',
+    data:{labels:sim.map(s=>s.label),datasets:[{label:'Confirming disponible',data:sim.map(s=>s.confDisp),
+      borderColor:'#16a34a',backgroundColor:'rgba(22,163,74,0.08)',fill:true,borderWidth:2,pointRadius:0}]},
+    options:sharedOpts});
 };
 
 async function editConfLimit(){
