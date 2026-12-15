@@ -24,9 +24,9 @@ from utils.data import (
     AR_CATEGORIAS, AR_DIAS_VTO, AR_IVA, AR_ESTADOS,
     AP_CATEGORIAS, AP_DIAS_VTO, AP_IVA, AP_ESTADOS, AP_AUTORIZACION,
     CONF_ESTADOS, BANK_CUENTAS,
-    load_ar, load_ap, load_conf, load_bank, load_proj, load_flows,
-    save_ar, save_ap, save_conf, save_bank, save_proj, save_flows,
-    add_ar_row, add_ap_row, add_conf_row, add_bank_row, add_proj_row, add_flow_row,
+    load_ar, load_ap, load_conf, load_bank, load_proj, load_flows, load_iva_ajustes,
+    save_ar, save_ap, save_conf, save_bank, save_proj, save_flows, save_iva_ajustes,
+    add_ar_row, add_ap_row, add_conf_row, add_bank_row, add_proj_row, add_flow_row, add_iva_ajuste_row,
     compute_forecast, _parse_date,
 )
 
@@ -285,6 +285,7 @@ async def import_bancos(request: Request):
 async def get_iva():
     ar = load_ar()
     ap = load_ap()
+    ajustes = load_iva_ajustes()
 
     months: dict[str, dict] = {}
 
@@ -308,6 +309,15 @@ async def get_iva():
             months.setdefault(key, {"mes": key, "iva_cobros": 0.0, "iva_pagos": 0.0})
             months[key]["iva_pagos"] += float(row.get("iva") or 0)
 
+    # Ajustes manuales
+    if not ajustes.empty:
+        for _, row in ajustes.iterrows():
+            key = str(row.get("mes", "")).strip()
+            if not key: continue
+            months.setdefault(key, {"mes": key, "iva_cobros": 0.0, "iva_pagos": 0.0})
+            months[key]["iva_cobros"] += float(row.get("ajuste_cobros") or 0)
+            months[key]["iva_pagos"]  += float(row.get("ajuste_pagos")  or 0)
+
     result = []
     for key in sorted(months.keys()):
         m = months[key]
@@ -317,6 +327,29 @@ async def get_iva():
         result.append(m)
 
     return {"data": result}
+
+@app.get("/api/iva-ajustes")
+async def get_iva_ajustes():
+    return {"data": df_to_records(load_iva_ajustes())}
+
+@app.post("/api/iva-ajustes")
+async def post_iva_ajuste(req: Request):
+    body = await req.json()
+    df = add_iva_ajuste_row({
+        "mes":           str(body.get("mes", "")),
+        "concepto":      str(body.get("concepto", "")),
+        "ajuste_cobros": float(body.get("ajuste_cobros") or 0),
+        "ajuste_pagos":  float(body.get("ajuste_pagos")  or 0),
+        "notas":         str(body.get("notas", "")),
+    })
+    return {"ok": True, "data": df_to_records(df)}
+
+@app.delete("/api/iva-ajustes/{id}")
+async def delete_iva_ajuste(id: str):
+    df = load_iva_ajustes()
+    df = df[df["id"].astype(str) != str(id)]
+    save_iva_ajustes(df)
+    return {"ok": True}
 
 # ── ESCENARIOS ────────────────────────────────────────────────────────────────
 @app.get("/api/escenarios")

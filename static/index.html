@@ -325,7 +325,7 @@ function downloadXLS(data, filename) {
 // ── API ───────────────────────────────────────────────────────────────────────
 // ── API CACHE (precarga en segundo plano, invalida en escrituras) ─────────────
 const _apiCache = {};
-const _PREFETCH = ['/api/dashboard','/api/ar','/api/ap','/api/conf','/api/bank','/api/iva','/api/proj','/api/flows'];
+const _PREFETCH = ['/api/dashboard','/api/ar','/api/ap','/api/conf','/api/bank','/api/iva','/api/iva-ajustes','/api/proj','/api/flows'];
 function prefetchAll(){
   _PREFETCH.forEach(url=>{
     fetch(url).then(r=>r.ok?r.json():null).then(d=>{ if(d) _apiCache[url]=d; }).catch(()=>{});
@@ -982,8 +982,9 @@ async function undoLastImport(){
 
 // ── IVA ───────────────────────────────────────────────────────────────────────
 pages.iva=async()=>{
-  const res=await api.get('/api/iva');
+  const [res, ajRes]=await Promise.all([api.get('/api/iva'), api.get('/api/iva-ajustes')]);
   const data=res.data;
+  const ajustes=ajRes.data||[];
   const curMonth=new Date().toISOString().slice(0,7);
   const cur=data.find(d=>d.mes===curMonth)||{iva_cobros:0,iva_pagos:0,neto:0};
   const rows=data.slice().reverse().map(d=>`<tr>
@@ -992,6 +993,14 @@ pages.iva=async()=>{
     <td class="td-num td-amt-neg">${fmt(d.iva_pagos)}</td>
     <td class="td-num ${d.neto>0?'td-amt-neg':'td-amt-pos'}">${fmt(d.neto)}</td>
     <td>${d.neto>0?'<span class="badge badge-pendiente">A ingresar</span>':'<span class="badge badge-cobrado">A devolver</span>'}</td>
+  </tr>`).join('');
+
+  const ajRows=ajustes.map(a=>`<tr>
+    <td>${a.mes}</td><td>${a.concepto||'—'}</td>
+    <td class="td-num ${+a.ajuste_cobros>0?'td-amt-pos':''}">${+a.ajuste_cobros?fmt(a.ajuste_cobros):'—'}</td>
+    <td class="td-num ${+a.ajuste_pagos>0?'td-amt-neg':''}">${+a.ajuste_pagos?fmt(a.ajuste_pagos):'—'}</td>
+    <td>${a.notas||'—'}</td>
+    <td><button class="btn btn-danger" onclick="deleteIvaAjuste('${a.id}')">✕</button></td>
   </tr>`).join('');
 
   document.getElementById('page-content').innerHTML=`
@@ -1011,10 +1020,20 @@ pages.iva=async()=>{
       <div class="section-title">IVA neto mensual (a ingresar)</div>
       <div class="chart-wrap"><canvas id="chart-iva"></canvas></div>
     </div>
-    <div class="tbl-wrap"><table>
+    <div class="tbl-wrap" style="margin-bottom:24px"><table>
       <thead><tr><th>Mes</th><th class="td-num">IVA cobros</th><th class="td-num">IVA pagos</th><th class="td-num">Neto</th><th>Estado</th></tr></thead>
       <tbody>${rows||'<tr><td colspan="5" class="empty">Sin datos</td></tr>'}</tbody>
-    </table></div>`;
+    </table></div>
+    <div class="card" style="padding:16px 20px">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+        <div class="section-title" style="margin:0">Ajustes manuales</div>
+        <button class="btn btn-primary" onclick="openIvaAjusteForm()">+ Añadir ajuste</button>
+      </div>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Mes</th><th>Concepto</th><th class="td-num">Ajuste cobros</th><th class="td-num">Ajuste pagos</th><th>Notas</th><th></th></tr></thead>
+        <tbody id="tbody-iva-aj">${ajRows||'<tr><td colspan="6" class="empty">Sin ajustes manuales</td></tr>'}</tbody>
+      </table></div>
+    </div>`;
 
   if(data.length){
     const ctx=document.getElementById('chart-iva').getContext('2d');
@@ -1026,6 +1045,37 @@ pages.iva=async()=>{
         scales:{y:{ticks:{callback:v=>fmt(v)},grid:{color:'#f3f4f6'}},x:{grid:{display:false}}}}});
   }
 };
+
+function openIvaAjusteForm(){
+  const curMonth=new Date().toISOString().slice(0,7);
+  openModal('Añadir ajuste manual IVA',`
+    <div class="form-grid">
+      <div class="form-group"><label>Mes</label><input type="month" id="f-aj-mes" class="form-input" value="${curMonth}"></div>
+      <div class="form-group"><label>Concepto</label><input type="text" id="f-aj-concepto" class="form-input" placeholder="Ej: Corrección declaración T1"></div>
+      <div class="form-group"><label>Ajuste IVA cobros (€)</label><input type="number" id="f-aj-cobros" class="form-input" placeholder="0" step="0.01"></div>
+      <div class="form-group"><label>Ajuste IVA pagos (€)</label><input type="number" id="f-aj-pagos" class="form-input" placeholder="0" step="0.01"></div>
+      <div class="form-group" style="grid-column:1/-1"><label>Notas</label><input type="text" id="f-aj-notas" class="form-input" placeholder="Opcional"></div>
+    </div>
+    <div style="text-align:right;margin-top:16px"><button class="btn btn-primary" onclick="submitIvaAjuste()">Guardar</button></div>`);
+}
+async function submitIvaAjuste(){
+  const mes=document.getElementById('f-aj-mes').value;
+  const concepto=document.getElementById('f-aj-concepto').value;
+  if(!mes||!concepto) return alert('Mes y concepto son obligatorios');
+  await api.post('/api/iva-ajustes',{
+    mes, concepto,
+    ajuste_cobros: parseFloat(document.getElementById('f-aj-cobros').value)||0,
+    ajuste_pagos:  parseFloat(document.getElementById('f-aj-pagos').value)||0,
+    notas: document.getElementById('f-aj-notas').value,
+  });
+  document.getElementById('modal-overlay').classList.remove('open');
+  pages.iva();
+}
+async function deleteIvaAjuste(id){
+  if(!confirm('¿Eliminar este ajuste?')) return;
+  await api.del('/api/iva-ajustes/'+id);
+  pages.iva();
+}
 
 // ── ESCENARIOS ────────────────────────────────────────────────────────────────
 let _scenData={};

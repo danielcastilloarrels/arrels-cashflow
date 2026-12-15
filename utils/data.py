@@ -146,13 +146,18 @@ FLOW_COLS = {
     "id": "object", "proyecto_id": "object", "semana": "object",
     "ingresos": "float64", "gastos": "float64",
 }
+IVA_AJUSTE_COLS = {
+    "id": "object", "mes": "object", "concepto": "object",
+    "ajuste_cobros": "float64", "ajuste_pagos": "float64", "notas": "object",
+}
 
 # ── PUBLIC API ────────────────────────────────────────────────────────────────
-def load_ar()    -> pd.DataFrame: return _load("receivables", AR_COLS)
-def load_ap()    -> pd.DataFrame: return _load("payables",    AP_COLS)
-def load_conf()  -> pd.DataFrame: return _load("confirming",  CONF_COLS)
-def load_bank()  -> pd.DataFrame: return _load("bancos",      BANK_COLS)
-def load_proj()  -> pd.DataFrame: return _load("proyectos",   PROJ_COLS)
+def load_ar()           -> pd.DataFrame: return _load("receivables",  AR_COLS)
+def load_ap()           -> pd.DataFrame: return _load("payables",     AP_COLS)
+def load_conf()         -> pd.DataFrame: return _load("confirming",   CONF_COLS)
+def load_bank()         -> pd.DataFrame: return _load("bancos",       BANK_COLS)
+def load_proj()         -> pd.DataFrame: return _load("proyectos",    PROJ_COLS)
+def load_iva_ajustes()  -> pd.DataFrame: return _load("iva_ajustes",  IVA_AJUSTE_COLS)
 
 def load_flows() -> pd.DataFrame:
     df = _load("flujos", FLOW_COLS)
@@ -163,12 +168,13 @@ def load_flows() -> pd.DataFrame:
         df["semana"] = normalized.where(normalized.notna(), df["semana"])
     return df
 
-def save_ar(df):    _save("receivables", df)
-def save_ap(df):    _save("payables",    df)
-def save_conf(df):  _save("confirming",  df)
-def save_bank(df):  _save("bancos",      df)
-def save_proj(df):  _save("proyectos",   df)
-def save_flows(df): _save("flujos",      df)
+def save_ar(df):           _save("receivables", df)
+def save_ap(df):           _save("payables",    df)
+def save_conf(df):         _save("confirming",  df)
+def save_bank(df):         _save("bancos",      df)
+def save_proj(df):         _save("proyectos",   df)
+def save_flows(df):        _save("flujos",      df)
+def save_iva_ajustes(df):  _save("iva_ajustes", df)
 
 def _next_id(df: pd.DataFrame) -> str:
     if df.empty: return "1"
@@ -204,6 +210,11 @@ def add_flow_row(row: dict) -> pd.DataFrame:
     df = load_flows(); row["id"] = _next_id(df)
     df = pd.concat([df, pd.DataFrame([row])], ignore_index=True)
     save_flows(df); return df
+
+def add_iva_ajuste_row(row: dict) -> pd.DataFrame:
+    df = load_iva_ajustes(); row["id"] = _next_id(df)
+    df = pd.concat([df, pd.DataFrame([{k: row.get(k, "") for k in IVA_AJUSTE_COLS}])], ignore_index=True)
+    save_iva_ajustes(df); return df
 
 # ── DATE UTILS ────────────────────────────────────────────────────────────────
 def calc_fecha_vto(fecha_factura: date, dias_vto: str) -> date | None:
