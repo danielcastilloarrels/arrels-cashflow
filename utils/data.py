@@ -267,7 +267,7 @@ def compute_forecast(weeks: int = 24) -> pd.DataFrame:
 
         neto  = ing - pag - conf_pend
         acum += neto
-        label = f"S{w_start.isocalendar()[1]} {w_start.strftime('%d/%m')}"
+        label = f"S{w_start.isocalendar()[1]} - {w_start.strftime('%d/%m')}"
         rows.append({
             "semana": w_start.isoformat(), "label": label,
             "ingresos": round(ing, 2), "pagos": round(pag, 2),
