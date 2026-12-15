@@ -660,6 +660,7 @@ function renderARTab(){
       <label style="font-size:12px;color:var(--gray);white-space:nowrap">hasta <input type="date" class="form-input" style="width:130px;padding:4px 8px;display:inline-block" onchange="_arF.vtoH=this.value;applyARF()"></label>
     </div>
     <div style="display:flex;gap:8px">
+      <button class="btn btn-ghost" onclick="clearARF()">✕ Limpiar</button>
       <button class="btn btn-ghost" onclick="downloadXLS(_arData,'cobros')">⬇ XLS</button>
       <button class="btn btn-primary" onclick="openARForm()">+ Nueva factura</button>
     </div>
@@ -733,6 +734,7 @@ function renderAPTab(){
       <label style="font-size:12px;color:var(--gray);white-space:nowrap">hasta <input type="date" class="form-input" style="width:130px;padding:4px 8px;display:inline-block" onchange="_apF.vtoH=this.value;applyAPF()"></label>
     </div>
     <div style="display:flex;gap:8px">
+      <button class="btn btn-ghost" onclick="clearAPF()">✕ Limpiar</button>
       <button class="btn btn-ghost" onclick="downloadXLS(_apData,'pagos')">⬇ XLS</button>
       <button class="btn btn-primary" onclick="openAPForm()">+ Nueva factura</button>
     </div>
@@ -799,6 +801,7 @@ function renderConfTab(){
       <label style="font-size:12px;color:var(--gray);white-space:nowrap">hasta <input type="date" class="form-input" style="width:130px;padding:4px 8px;display:inline-block" onchange="_cfF.vtoH=this.value;applyCFF()"></label>
     </div>
     <div style="display:flex;gap:8px">
+      <button class="btn btn-ghost" onclick="clearCFF()">✕ Limpiar</button>
       <button class="btn btn-ghost" onclick="downloadXLS(_confData,'confirming')">⬇ XLS</button>
       <button class="btn btn-primary" onclick="openConfForm()">+ Nueva línea</button>
     </div>
@@ -820,6 +823,11 @@ function applyCFF(){
   });
 }
 
+
+// LIMPIAR FILTROS — resetea estado y re-renderiza la pestaña completa
+function clearARF(){ _arF={q:'',cliente:'',categoria:'',estado:'',vtoD:'',vtoH:''}; document.getElementById('tab-ar').innerHTML=renderARTab(); }
+function clearAPF(){ _apF={q:'',proveedor:'',categoria:'',estado:'',vtoD:'',vtoH:''}; document.getElementById('tab-ap').innerHTML=renderAPTab(); }
+function clearCFF(){ _cfF={q:'',proveedor:'',estado:'',vtoD:'',vtoH:''}; document.getElementById('tab-conf').innerHTML=renderConfTab(); }
 
 // CRUD AR
 async function deleteAR(id){ if(!confirm('¿Eliminar?')) return; await api.del('/api/ar/'+id); _arData=_arData.filter(r=>r.id!=id); document.getElementById('tab-ar').innerHTML=renderARTab(); }
