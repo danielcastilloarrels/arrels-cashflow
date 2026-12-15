@@ -1364,7 +1364,8 @@ function renderFinanciacion(){
   document.getElementById('page-content').innerHTML=`
     <div class="page-top"><h1 class="page-title">Financiación</h1></div>
 
-    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:stretch;margin-bottom:20px">
+    <div class="section-title" style="margin-bottom:10px">Cuentas bancarias</div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:stretch;margin-bottom:24px">
       ${saldoCards}
       <div class="card" style="padding:16px 18px;text-align:center;flex:1;min-width:140px;border-top:3px solid var(--blue)">
         <div style="font-size:11px;color:var(--gray);margin-bottom:5px;text-transform:uppercase;letter-spacing:.5px">Total bancos</div>
@@ -1373,7 +1374,8 @@ function renderFinanciacion(){
       </div>
     </div>
 
-    <div style="border-top:2px solid var(--border);margin-bottom:16px;padding-top:16px">
+    <div class="section-title" style="margin-bottom:10px">Confirming</div>
+    <div>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px">
         <div class="card" style="padding:14px 16px">
           <div style="font-size:11px;color:var(--gray);margin-bottom:3px">Límite confirming</div>
@@ -1398,7 +1400,8 @@ function renderFinanciacion(){
         </div>
       </div>
       <div id="fin-tab-confirming">${renderConfTab()}</div>
-    </div>`;
+    </div>
+  `;
 }
 
 function openEditSaldo(cuenta, curSaldo){
