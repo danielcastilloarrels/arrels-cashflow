@@ -50,11 +50,15 @@ async def _background_refresh(interval: int = 240):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Precalentar caché al arrancar
-    loop = asyncio.get_event_loop()
-    await loop.run_in_executor(None, _warmup)
-    # Lanzar refresco periódico en background
-    task = asyncio.create_task(_background_refresh(240))
+    # Warmup y refresco en background — NO bloquea el arranque
+    async def _bg():
+        try:
+            loop = asyncio.get_event_loop()
+            await loop.run_in_executor(None, _warmup)
+            await _background_refresh(240)
+        except Exception as e:
+            logger.warning("Background task error: %s", e)
+    task = asyncio.create_task(_bg())
     yield
     task.cancel()
 
