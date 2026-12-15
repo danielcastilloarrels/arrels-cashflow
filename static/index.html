@@ -1425,46 +1425,73 @@ function renderFinanciacion(){
           <div class="section-title" style="margin-bottom:8px;font-size:12px">Vencimientos de confirming por semana</div>
           <div style="height:180px"><canvas id="chart-fin-venc"></canvas></div>
         </div>
-        <div class="card" style="padding:16px 20px">
-          <div class="section-title" style="margin-bottom:10px;font-size:12px">Próximos vencimientos</div>
-          <div class="tbl-wrap"><table>
-            <thead><tr><th>Proveedor</th><th>Factura</th><th>F.Vto</th><th class="td-num">Pendiente</th></tr></thead>
-            <tbody>${proxVenc.map(r=>{
-              const v=isVencido(r.fecha_vto,r.estado);
-              return `<tr>
-                <td>${r.proveedor||'—'}</td>
-                <td>${r.nro_factura||'—'}</td>
-                <td style="color:${v?'var(--red)':'inherit'}">${dateLabel(r.fecha_vto)}</td>
-                <td class="td-num ${v?'td-amt-neg':''}">${fmt(+r.pendiente||+r.importe||0)}</td>
-              </tr>`;}).join('')||'<tr><td colspan="4" class="empty">Sin vencimientos</td></tr>'}
-            </tbody>
-          </table></div>
+        <div class="card chart-card">
+          <div class="section-title" style="margin-bottom:8px;font-size:12px">Confirming disponible proyectado</div>
+          <div style="height:180px"><canvas id="chart-fin-confdisp"></canvas></div>
         </div>
+      </div>
+
+      <div class="card" style="padding:16px 20px;margin-bottom:16px">
+        <div class="section-title" style="margin-bottom:10px;font-size:12px">Próximos vencimientos</div>
+        <div class="tbl-wrap"><table>
+          <thead><tr><th>Proveedor</th><th>Factura</th><th>F.Vto</th><th class="td-num">Pendiente</th></tr></thead>
+          <tbody>${proxVenc.map(r=>{
+            const v=isVencido(r.fecha_vto,r.estado);
+            return `<tr>
+              <td>${r.proveedor||'—'}</td>
+              <td>${r.nro_factura||'—'}</td>
+              <td style="color:${v?'var(--red)':'inherit'}">${dateLabel(r.fecha_vto)}</td>
+              <td class="td-num ${v?'td-amt-neg':''}">${fmt(+r.pendiente||+r.importe||0)}</td>
+            </tr>`;}).join('')||'<tr><td colspan="4" class="empty">Sin vencimientos</td></tr>'}
+          </tbody>
+        </table></div>
       </div>
 
       <div id="fin-tab-confirming">${renderConfTab()}</div>
     </div>
   `;
 
-  // Dibujar gráfico de vencimientos
+  // Dibujar gráficos
   _extraCharts.forEach(c=>{try{c.destroy();}catch(e){}});
   _extraCharts=[];
+
+  const sharedScales={
+    y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
+    x:{grid:{display:false},ticks:{font:{size:10},maxRotation:45,minRotation:30}}
+  };
+
+  // Gráfico 1: Vencimientos por semana
   const vencCtx=document.getElementById('chart-fin-venc');
   if(vencCtx){
-    const ch=new Chart(vencCtx.getContext('2d'),{type:'bar',
+    _extraCharts.push(new Chart(vencCtx.getContext('2d'),{type:'bar',
       data:{labels:vencWeeks.map(w=>w.label),datasets:[{
-        label:'Vencimiento confirming',
-        data:vencWeeks.map(w=>w.amt),
+        label:'Vencimiento',data:vencWeeks.map(w=>w.amt),
         backgroundColor:vencWeeks.map(w=>w.amt>0?'rgba(217,119,6,0.75)':'rgba(203,213,225,0.3)'),
-        borderRadius:4
-      }]},
+        borderRadius:4}]},
       options:{responsive:true,maintainAspectRatio:false,
         plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
-        scales:{
-          y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
-          x:{grid:{display:false},ticks:{font:{size:10},maxRotation:45,minRotation:30}}
-        }}});
-    _extraCharts.push(ch);
+        scales:sharedScales}}));
+  }
+
+  // Gráfico 2: Confirming disponible proyectado (confDisp sube a medida que vencen)
+  const confDispCtx=document.getElementById('chart-fin-confdisp');
+  if(confDispCtx){
+    let runDisp=confDisp;
+    const dispData=vencWeeks.map(w=>{ runDisp+=w.amt; return Math.min(runDisp,_cfgLimit); });
+    _extraCharts.push(new Chart(confDispCtx.getContext('2d'),{type:'line',
+      data:{labels:vencWeeks.map(w=>w.label),datasets:[
+        {label:'Confirming disponible',data:dispData,
+          borderColor:'#2563eb',backgroundColor:'rgba(37,99,235,0.08)',
+          fill:true,borderWidth:2,pointRadius:0},
+        {label:'Límite',data:vencWeeks.map(()=>_cfgLimit),
+          borderColor:'rgba(156,163,175,0.5)',borderDash:[4,3],
+          backgroundColor:'transparent',borderWidth:1,pointRadius:0}
+      ]},
+      options:{responsive:true,maintainAspectRatio:false,
+        interaction:{mode:'index',intersect:false},
+        plugins:{legend:{position:'bottom',labels:{boxWidth:10,font:{size:10}}},
+          tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(c.raw)}}},
+        scales:sharedScales}}));
   }
 }
 
