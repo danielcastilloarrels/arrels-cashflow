@@ -79,8 +79,12 @@ async def auth_middleware(request: Request, call_next):
         return RedirectResponse("/login")
     return await call_next(request)
 
-@app.get("/login")
-async def login_page():
+@app.get("/health")
+async def health():
+    return JSONResponse({"status": "ok"})
+
+@app.api_route("/login", methods=["GET", "HEAD"])
+async def login_page(request: Request):
     return FileResponse(str(static_dir / "login.html"),
                         headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
 
