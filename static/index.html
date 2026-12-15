@@ -953,13 +953,12 @@ pages.financiacion=async()=>{
   new Chart(document.getElementById('chart-fin-disp').getContext('2d'),{type:'line',
     data:{labels:fc.map(w=>w.label),datasets:[{label:'Disponibilidad',data:dispData,
       borderColor:'#2563eb',backgroundColor:'rgba(37,99,235,0.08)',fill:true,
-      borderWidth:2.5,pointRadius:0}]},
-    options:{...opts(),plugins:{legend:{display:false},
-      tooltip:{callbacks:{label:c=>fmt(c.raw)}},
-      annotation:{drawTime:'afterDatasetsDraw'}},
-      scales:{y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'},
-        // zero line highlight
-      },x:{grid:{display:false},ticks:{font:{size:10}}}}}});
+      borderWidth:2.5,pointRadius:0,pointHoverRadius:4}]},
+    options:{...opts(),interaction:{mode:'index',intersect:false},
+      plugins:{legend:{display:false},
+      tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
+      scales:{y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
+        x:{grid:{display:false},ticks:{font:{size:10}}}}}});
 };
 
 // ── BANCOS ─────────────────────────────────────────────────────────────────────
