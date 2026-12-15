@@ -44,17 +44,51 @@ def _get_pool() -> pg_pool.ThreadedConnectionPool:
         _pool = pg_pool.ThreadedConnectionPool(1, 10, dsn=url)
     return _pool
 
+def _reset_pool():
+    global _pool
+    if _pool is not None:
+        try:
+            _pool.closeall()
+        except Exception:
+            pass
+        _pool = None
+
 @contextmanager
 def _db():
-    conn = _get_pool().getconn()
+    global _pool
+    pool = _get_pool()
+    conn = pool.getconn()
     try:
+        # Ping — si la conexión está muerta (Neon idle timeout), reconectar
+        try:
+            with conn.cursor() as _c:
+                _c.execute("SELECT 1")
+            conn.reset()  # descarta cualquier transacción abierta
+        except Exception:
+            try:
+                pool.putconn(conn, close=True)
+            except Exception:
+                pass
+            # Si el pool entero está muerto, reiniciarlo
+            try:
+                _reset_pool()
+                pool = _get_pool()
+            except Exception:
+                pass
+            conn = pool.getconn()
         yield conn
         conn.commit()
     except Exception:
-        conn.rollback()
+        try:
+            conn.rollback()
+        except Exception:
+            pass
         raise
     finally:
-        _get_pool().putconn(conn)
+        try:
+            pool.putconn(conn)
+        except Exception:
+            pass
 
 # ── SCHEMA DEFINITIONS ────────────────────────────────────────────────────────
 AR_COLS = ["id","cliente","nro_factura","categoria","fecha_factura","dias_vto",

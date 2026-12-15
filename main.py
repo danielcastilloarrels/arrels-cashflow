@@ -41,7 +41,7 @@ from utils.data import (
     load_config, save_config,
     save_ar, save_ap, save_conf, save_bank, save_proj, save_flows, save_iva_ajustes,
     add_ar_row, add_ap_row, add_conf_row, add_bank_row, add_proj_row, add_flow_row, add_iva_ajuste_row,
-    compute_forecast, _parse_date,
+    compute_forecast, _parse_date, _next_id, AR_COLS,
 )
 
 logger = logging.getLogger("arrels")
@@ -220,16 +220,44 @@ async def delete_ar(row_id: str):
 
 @app.put("/api/ar/{row_id}")
 async def put_ar(row_id: str, request: Request):
-    body = await request.json()
-    df = load_ar()
-    idx = df[df["id"].astype(str) == row_id].index
-    if idx.empty:
-        raise HTTPException(404, "Row not found")
-    for k, v in body.items():
-        if k in df.columns:
-            df.at[idx[0], k] = v
-    save_ar(df)
-    return {"ok": True, "data": df_to_records(df)}
+    try:
+        body = await request.json()
+        df = load_ar()
+        idx = df[df["id"].astype(str) == row_id].index
+        if idx.empty:
+            raise HTTPException(404, "Row not found")
+        for k, v in body.items():
+            if k in df.columns:
+                df.at[idx[0], k] = v
+        save_ar(df)
+        return {"ok": True, "data": df_to_records(df)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("PUT AR %s: %s", row_id, e)
+        raise HTTPException(500, detail=str(e))
+
+@app.post("/api/ar/import")
+async def import_ar(request: Request):
+    try:
+        body = await request.json()
+        rows = body.get("rows", [])
+        df = load_ar()
+        next_id_val = int(_next_id(df)) if not df.empty else 1
+        new_rows = []
+        for r in rows:
+            r["id"] = str(next_id_val)
+            next_id_val += 1
+            new_rows.append({c: r.get(c, "") for c in AR_COLS})
+        if new_rows:
+            df = pd.concat([df, pd.DataFrame(new_rows)], ignore_index=True)
+            save_ar(df)
+        return {"ok": True, "data": df_to_records(df)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Import AR: %s", e)
+        raise HTTPException(500, detail=str(e))
 
 # ── AP (Pagos) ────────────────────────────────────────────────────────────────
 @app.get("/api/ap")
@@ -257,16 +285,22 @@ async def delete_ap(row_id: str):
 
 @app.put("/api/ap/{row_id}")
 async def put_ap(row_id: str, request: Request):
-    body = await request.json()
-    df = load_ap()
-    idx = df[df["id"].astype(str) == row_id].index
-    if idx.empty:
-        raise HTTPException(404, "Row not found")
-    for k, v in body.items():
-        if k in df.columns:
-            df.at[idx[0], k] = v
-    save_ap(df)
-    return {"ok": True, "data": df_to_records(df)}
+    try:
+        body = await request.json()
+        df = load_ap()
+        idx = df[df["id"].astype(str) == row_id].index
+        if idx.empty:
+            raise HTTPException(404, "Row not found")
+        for k, v in body.items():
+            if k in df.columns:
+                df.at[idx[0], k] = v
+        save_ap(df)
+        return {"ok": True, "data": df_to_records(df)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("PUT AP %s: %s", row_id, e)
+        raise HTTPException(500, detail=str(e))
 
 # ── CONFIRMING ────────────────────────────────────────────────────────────────
 @app.get("/api/config")
@@ -299,16 +333,22 @@ async def delete_conf(row_id: str):
 
 @app.put("/api/conf/{row_id}")
 async def put_conf(row_id: str, request: Request):
-    body = await request.json()
-    df = load_conf()
-    idx = df[df["id"].astype(str) == row_id].index
-    if idx.empty:
-        raise HTTPException(404, "Row not found")
-    for k, v in body.items():
-        if k in df.columns:
-            df.at[idx[0], k] = v
-    save_conf(df)
-    return {"ok": True, "data": df_to_records(df)}
+    try:
+        body = await request.json()
+        df = load_conf()
+        idx = df[df["id"].astype(str) == row_id].index
+        if idx.empty:
+            raise HTTPException(404, "Row not found")
+        for k, v in body.items():
+            if k in df.columns:
+                df.at[idx[0], k] = v
+        save_conf(df)
+        return {"ok": True, "data": df_to_records(df)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("PUT Conf %s: %s", row_id, e)
+        raise HTTPException(500, detail=str(e))
 
 # ── BANCOS ────────────────────────────────────────────────────────────────────
 @app.get("/api/bancos")
@@ -330,19 +370,25 @@ async def delete_banco(row_id: str):
 
 @app.post("/api/bancos/import")
 async def import_bancos(request: Request):
-    body = await request.json()
-    rows = body.get("rows", [])
-    df = load_bank()
-    next_id = int(_next_id(df)) if not df.empty else 1
-    new_rows = []
-    for r in rows:
-        r["id"] = str(next_id)
-        next_id += 1
-        new_rows.append(r)
-    if new_rows:
-        df = pd.concat([df, pd.DataFrame(new_rows)], ignore_index=True)
-        save_bank(df)
-    return {"ok": True, "data": df_to_records(df)}
+    try:
+        body = await request.json()
+        rows = body.get("rows", [])
+        df = load_bank()
+        next_id_val = int(_next_id(df)) if not df.empty else 1
+        new_rows = []
+        for r in rows:
+            r["id"] = str(next_id_val)
+            next_id_val += 1
+            new_rows.append(r)
+        if new_rows:
+            df = pd.concat([df, pd.DataFrame(new_rows)], ignore_index=True)
+            save_bank(df)
+        return {"ok": True, "data": df_to_records(df)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Import bancos: %s", e)
+        raise HTTPException(500, detail=str(e))
 
 # ── IVA ───────────────────────────────────────────────────────────────────────
 _MESES_ES = ["Enero","Febrero","Marzo","Abril","Mayo","Junio",
@@ -433,16 +479,22 @@ async def post_iva_ajuste(req: Request):
 
 @app.put("/api/iva-ajustes/{row_id}")
 async def put_iva_ajuste(row_id: str, request: Request):
-    body = await request.json()
-    df = load_iva_ajustes()
-    idx = df[df["id"].astype(str) == row_id].index
-    if idx.empty:
-        raise HTTPException(404, "Row not found")
-    for k, v in body.items():
-        if k in df.columns:
-            df.at[idx[0], k] = v
-    save_iva_ajustes(df)
-    return {"ok": True, "data": df_to_records(df)}
+    try:
+        body = await request.json()
+        df = load_iva_ajustes()
+        idx = df[df["id"].astype(str) == row_id].index
+        if idx.empty:
+            raise HTTPException(404, "Row not found")
+        for k, v in body.items():
+            if k in df.columns:
+                df.at[idx[0], k] = v
+        save_iva_ajustes(df)
+        return {"ok": True, "data": df_to_records(df)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("PUT IVA ajuste %s: %s", row_id, e)
+        raise HTTPException(500, detail=str(e))
 
 @app.delete("/api/iva-ajustes/{id}")
 async def delete_iva_ajuste(id: str):

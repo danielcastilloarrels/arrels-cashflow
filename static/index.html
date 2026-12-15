@@ -280,12 +280,12 @@ function _numFmt(n, dec){
 const fmt = (n, dec=0) => {
   if(n==null||n===''||isNaN(+n)) return '—';
   const v=+n;
-  return (v<0?'-':'')+_numFmt(v,dec)+' €';
+  return (v<0?'-':'')+_numFmt(v,dec);
 };
 const fmtSign = n => {
   if(n==null||n===''||isNaN(+n)) return '—';
   const v=+n;
-  return (v>=0?'+':'-')+_numFmt(v,0)+' €';
+  return (v>=0?'+':'-')+_numFmt(v,0);
 };
 // ── DATE HELPERS ─────────────────────────────────────────────────────────────
 // Convert any date string to YYYY-MM-DD (ISO). Handles DD/MM/YYYY, DD/MM/YY, YYYY-MM-DD.
@@ -358,21 +358,23 @@ const api = {
   },
   async post(url,data){
     const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-    const d=await r.json();
+    let d; try{ d=await r.json(); }catch(e){ throw new Error('Error del servidor (HTTP '+r.status+')'); }
+    if(!r.ok) throw new Error(d?.detail||'Error del servidor');
     Object.keys(_apiCache).forEach(k=>delete _apiCache[k]);
     prefetchAll();
     return d;
   },
   async del(url){
     const r=await fetch(url,{method:'DELETE'});
-    const d=await r.json();
+    let d; try{ d=await r.json(); }catch(e){ throw new Error('Error del servidor (HTTP '+r.status+')'); }
     Object.keys(_apiCache).forEach(k=>delete _apiCache[k]);
     prefetchAll();
     return d;
   },
   async put(url,data){
     const r=await fetch(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
-    const d=await r.json();
+    let d; try{ d=await r.json(); }catch(e){ throw new Error('Error del servidor (HTTP '+r.status+')'); }
+    if(!r.ok) throw new Error(d?.detail||'Error del servidor');
     Object.keys(_apiCache).forEach(k=>delete _apiCache[k]);
     prefetchAll();
     return d;
@@ -631,6 +633,97 @@ function sortAR(col){
   document.getElementById('tbody-ar').innerHTML=_arRows(_sortData(_arData,_arSort.col,_arSort.dir));
   applyARF();
 }
+// ── AR PLANTILLA / IMPORT ─────────────────────────────────────────────────────
+function downloadARTemplate(){
+  const templateRow = {
+    'Cliente':'','Nº Factura':'','Categoría':'','% IVA':'21%',
+    'Fecha Factura (DD/MM/AA)':'','Días Vto':'60','Base Imponible (sin IVA)':0,
+    'Ya Cobrado':0,'Estado':'Pendiente','Notas':''
+  };
+  const ws = XLSX.utils.json_to_sheet([templateRow]);
+  // Ajustar anchos de columna
+  ws['!cols']=[{wch:20},{wch:16},{wch:22},{wch:8},{wch:22},{wch:10},{wch:24},{wch:14},{wch:22},{wch:30}];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'ARs');
+  XLSX.writeFile(wb, 'plantilla_cobros.xlsx');
+}
+
+async function importARFromFile(input){
+  const file=input.files[0]; if(!file) return;
+  input.value=''; // reset para poder reimportar el mismo fichero
+  try{
+    const buf=await file.arrayBuffer();
+    const wb=XLSX.read(buf,{type:'array'});
+    const ws=wb.Sheets[wb.SheetNames[0]];
+    const rawRows=XLSX.utils.sheet_to_json(ws,{raw:false,defval:''});
+    if(!rawRows.length){ alert('El fichero está vacío.'); return; }
+
+    const rows=rawRows.map(r=>{
+      // Mapear columnas de la plantilla al esquema interno
+      const cliente   = String(r['Cliente']||'').trim();
+      const nro       = String(r['Nº Factura']||'').trim();
+      const cat       = String(r['Categoría']||'Otros').trim();
+      const pctIvaStr = String(r['% IVA']||'21%').replace('%','').trim();
+      const pctIva    = parseFloat(pctIvaStr)||21;
+      const fechaFact = _parseDateFromXLS(String(r['Fecha Factura (DD/MM/AA)']||''));
+      const diasVto   = String(r['Días Vto']||'60').trim();
+      const base      = parseFloat(String(r['Base Imponible (sin IVA)']||'0').replace(',','.'))||0;
+      const cobrado   = parseFloat(String(r['Ya Cobrado']||'0').replace(',','.'))||0;
+      const estado    = String(r['Estado']||'Pendiente').trim();
+      const notas     = String(r['Notas']||'').trim();
+
+      const iva   = +(base*pctIva/100).toFixed(2);
+      const total = +(base+iva).toFixed(2);
+      const pend  = +(total-cobrado).toFixed(2);
+
+      // Calcular fecha_vto a partir de fecha_factura + dias_vto
+      let fechaVto='';
+      if(fechaFact){
+        const dv={'Inmediato':0,'Abono':0,'Plan de pagos':0};
+        const days=dv.hasOwnProperty(diasVto)?dv[diasVto]:parseInt(diasVto)||0;
+        const d=new Date(fechaFact+'T00:00:00');
+        d.setDate(d.getDate()+days);
+        fechaVto=d.toLocaleDateString('es-ES',{day:'2-digit',month:'2-digit',year:'numeric'}).replace(/\//g,'/');
+        // Asegurar formato DD/MM/YYYY
+        const p=fechaVto.split('/');
+        if(p.length===3) fechaVto=`${p[0].padStart(2,'0')}/${p[1].padStart(2,'0')}/${p[2]}`;
+      }
+      return{
+        cliente, nro_factura:nro, categoria:cat, pct_iva:pctIva+'%',
+        fecha_factura:fechaFact?_dateFromISO(fechaFact):'',
+        dias_vto:diasVto, fecha_vto:fechaVto,
+        base_imponible:base, iva, total, cobrado, pendiente:pend,
+        estado, notas
+      };
+    }).filter(r=>r.cliente); // descartar filas sin cliente
+
+    if(!rows.length){ alert('No se encontraron filas con cliente.'); return; }
+
+    if(!confirm(`Se importarán ${rows.length} facturas. ¿Continuar?`)) return;
+
+    const res=await api.post('/api/ar/import',{rows});
+    if(!res.ok) throw new Error(res.detail||'Error al importar');
+    _arData=res.data;
+    document.getElementById('tab-ar').innerHTML=renderARTab();
+    alert(`✓ ${rows.length} facturas importadas correctamente.`);
+  }catch(err){ alert('Error al importar: '+err.message); }
+}
+
+// Convierte una fecha de Excel al formato YYYY-MM-DD (ISO) para comparar/calcular
+function _parseDateFromXLS(s){
+  if(!s) return '';
+  s=s.trim();
+  // DD/MM/YYYY o DD/MM/YY
+  const p=s.split('/');
+  if(p.length===3){
+    const yr=p[2].length===2?'20'+p[2]:p[2];
+    return `${yr}-${p[1].padStart(2,'0')}-${p[0].padStart(2,'0')}`;
+  }
+  // YYYY-MM-DD
+  if(/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  return '';
+}
+
 function renderARTab(){
   const pend=_arData.filter(r=>['Pendiente','Parcialmente cobrado'].includes(r.estado));
   const totalPend=pend.reduce((s,r)=>s+(+r.pendiente||0),0);
@@ -661,6 +754,9 @@ function renderARTab(){
     </div>
     <div style="display:flex;gap:8px">
       <button class="btn btn-ghost" onclick="clearARF()">✕ Limpiar</button>
+      <button class="btn btn-ghost" onclick="downloadARTemplate()">📄 Plantilla</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('ar-import-file').click()">📥 Importar</button>
+      <input type="file" id="ar-import-file" accept=".xlsx,.xls" style="display:none" onchange="importARFromFile(this)">
       <button class="btn btn-ghost" onclick="downloadXLS(_arData,'cobros')">⬇ XLS</button>
       <button class="btn btn-primary" onclick="openARForm()">+ Nueva factura</button>
     </div>
@@ -690,7 +786,7 @@ function _apRows(data){
       data-proveedor="${r.proveedor||''}" data-categoria="${r.categoria||''}" data-estado="${est}" data-vto="${_dateToISO(r.fecha_vto)}">
       <td>${r.id}</td><td>${r.proveedor||'—'}</td><td>${r.nro_factura||'—'}</td>
       <td>${r.categoria||'—'}</td><td>${dateLabel(r.fecha_factura)}</td><td>${dateLabel(r.fecha_vto)}</td>
-      <td class="td-num">${fmt(r.base_imponible)}</td><td class="td-num">${fmt(r.iva)}</td>
+      <td class="td-num">${fmt(r.base_imponible)}</td><td class="td-num" style="white-space:nowrap">${fmt(r.iva)}</td>
       <td class="td-num">${+r.aranceles>0?fmt(r.aranceles):'—'}</td>
       <td class="td-num">${fmt(r.total)}</td><td class="td-num ${r.pendiente>0?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
       <td>${statusBadge(est)}</td>
@@ -1359,7 +1455,7 @@ function renderIva(){
   };
   const rows=sorted.map(d=>{
     const aIngresar=d.cuota>0, aDevolver=d.cuota<0;
-    const vto=d.vto_hacienda||_ivaVtoJS(d.mes, d.cuota);
+    const vto=dateLabel(d.vto_hacienda||_ivaVtoJS(d.mes, d.cuota));
     // Ajuste existente para este mes
     const aj=_ivaAjustes.filter(a=>a.mes===d.mes);
     const hasAj=aj.length>0;
