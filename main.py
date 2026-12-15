@@ -4,6 +4,8 @@ FastAPI backend: sirve la SPA y expone endpoints JSON.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac as _hmac
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -13,9 +15,23 @@ from typing import Any
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
+
+# ── AUTH CONFIG ───────────────────────────────────────────────────────────────
+_LOGIN_PASSWORD = os.environ.get("LOGIN_PASSWORD", "")
+_SECRET_KEY     = os.environ.get("SECRET_KEY", "arrels-cf-secret-key-2024")
+
+def _make_token(pw: str) -> str:
+    return _hmac.new(_SECRET_KEY.encode(), pw.encode(), hashlib.sha256).hexdigest()
+
+def _valid_session(cookie: str | None) -> bool:
+    if not _LOGIN_PASSWORD:
+        return True
+    if not cookie:
+        return False
+    return _hmac.compare_digest(cookie, _make_token(_LOGIN_PASSWORD))
 
 from utils.data import (
     AR_CATEGORIAS, AR_DIAS_VTO, AR_IVA, AR_ESTADOS,
@@ -46,6 +62,44 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# ── AUTH MIDDLEWARE ───────────────────────────────────────────────────────────
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    if not _LOGIN_PASSWORD:
+        return await call_next(request)
+    path = request.url.path
+    # Allow public paths
+    if path in ("/login", "/logout") or path.startswith("/static/"):
+        return await call_next(request)
+    session = request.cookies.get("session")
+    if not _valid_session(session):
+        if path.startswith("/api/"):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        return RedirectResponse("/login")
+    return await call_next(request)
+
+@app.get("/login")
+async def login_page():
+    return FileResponse(str(static_dir / "login.html"),
+                        headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
+
+@app.post("/login")
+async def login(request: Request):
+    form = await request.form()
+    password = form.get("password", "")
+    if _LOGIN_PASSWORD and password == _LOGIN_PASSWORD:
+        response = RedirectResponse("/", status_code=302)
+        response.set_cookie("session", _make_token(_LOGIN_PASSWORD),
+                            httponly=True, max_age=86400 * 30, samesite="lax")
+        return response
+    return RedirectResponse("/login?error=1", status_code=302)
+
+@app.get("/logout")
+async def logout():
+    response = RedirectResponse("/login", status_code=302)
+    response.delete_cookie("session")
+    return response
 
 # ── STATIC FILES ──────────────────────────────────────────────────────────────
 static_dir = Path(__file__).parent / "static"
