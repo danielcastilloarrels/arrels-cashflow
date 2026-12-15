@@ -1361,6 +1361,26 @@ function renderFinanciacion(){
   const utilPct=_cfgLimit>0?Math.round(enUso/_cfgLimit*100):0;
   const utilColor=utilPct>90?'var(--red)':utilPct>70?'var(--amber)':'var(--blue)';
 
+  // Vencimientos de confirming agrupados por semana (próximas 16 semanas)
+  const vencWeeks=[];
+  const today=new Date(); today.setHours(0,0,0,0);
+  const dayOfWeek=today.getDay(); const diffToMon=dayOfWeek===0?-6:1-dayOfWeek;
+  let weekStart=new Date(today); weekStart.setDate(weekStart.getDate()+diffToMon);
+  for(let w=0;w<16;w++){
+    const wEnd=new Date(weekStart); wEnd.setDate(wEnd.getDate()+6);
+    const wIso=weekStart.toISOString().slice(0,10);
+    const wEndIso=wEnd.toISOString().slice(0,10);
+    const dd=String(weekStart.getDate()).padStart(2,'0');
+    const mm=String(weekStart.getMonth()+1).padStart(2,'0');
+    const amt=confPend.filter(r=>r.fecha_vto>=wIso&&r.fecha_vto<=wEndIso)
+                      .reduce((s,r)=>s+(+r.pendiente||+r.importe||0),0);
+    vencWeeks.push({label:`${dd}/${mm}`,iso:wIso,amt});
+    weekStart.setDate(weekStart.getDate()+7);
+  }
+
+  // Próximos vencimientos (top 10, ordenados por fecha)
+  const proxVenc=confPend.filter(r=>r.fecha_vto).sort((a,b)=>a.fecha_vto<b.fecha_vto?-1:1).slice(0,10);
+
   document.getElementById('page-content').innerHTML=`
     <div class="page-top"><h1 class="page-title">Financiación</h1></div>
 
@@ -1399,9 +1419,53 @@ function renderFinanciacion(){
           <div style="font-size:11px;color:var(--gray);margin-top:4px">${utilPct}% utilizado</div>
         </div>
       </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
+        <div class="card chart-card">
+          <div class="section-title" style="margin-bottom:8px;font-size:12px">Vencimientos de confirming por semana</div>
+          <div style="height:180px"><canvas id="chart-fin-venc"></canvas></div>
+        </div>
+        <div class="card" style="padding:16px 20px">
+          <div class="section-title" style="margin-bottom:10px;font-size:12px">Próximos vencimientos</div>
+          <div class="tbl-wrap"><table>
+            <thead><tr><th>Proveedor</th><th>Factura</th><th>F.Vto</th><th class="td-num">Pendiente</th></tr></thead>
+            <tbody>${proxVenc.map(r=>{
+              const v=isVencido(r.fecha_vto,r.estado);
+              return `<tr>
+                <td>${r.proveedor||'—'}</td>
+                <td>${r.nro_factura||'—'}</td>
+                <td style="color:${v?'var(--red)':'inherit'}">${dateLabel(r.fecha_vto)}</td>
+                <td class="td-num ${v?'td-amt-neg':''}">${fmt(+r.pendiente||+r.importe||0)}</td>
+              </tr>`;}).join('')||'<tr><td colspan="4" class="empty">Sin vencimientos</td></tr>'}
+            </tbody>
+          </table></div>
+        </div>
+      </div>
+
       <div id="fin-tab-confirming">${renderConfTab()}</div>
     </div>
   `;
+
+  // Dibujar gráfico de vencimientos
+  _extraCharts.forEach(c=>{try{c.destroy();}catch(e){}});
+  _extraCharts=[];
+  const vencCtx=document.getElementById('chart-fin-venc');
+  if(vencCtx){
+    const ch=new Chart(vencCtx.getContext('2d'),{type:'bar',
+      data:{labels:vencWeeks.map(w=>w.label),datasets:[{
+        label:'Vencimiento confirming',
+        data:vencWeeks.map(w=>w.amt),
+        backgroundColor:vencWeeks.map(w=>w.amt>0?'rgba(217,119,6,0.75)':'rgba(203,213,225,0.3)'),
+        borderRadius:4
+      }]},
+      options:{responsive:true,maintainAspectRatio:false,
+        plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
+        scales:{
+          y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
+          x:{grid:{display:false},ticks:{font:{size:10},maxRotation:45,minRotation:30}}
+        }}});
+    _extraCharts.push(ch);
+  }
 }
 
 function openEditSaldo(cuenta, curSaldo){
