@@ -57,7 +57,7 @@ async def dashboard():
     ap    = load_ap()
     conf  = load_conf()
     bank  = load_bank()
-    fc    = compute_forecast(weeks=8)
+    fc    = compute_forecast(weeks=14)
 
     # Posición bancaria
     bank_total = float(bank["saldo"].sum()) if not bank.empty else 0.0

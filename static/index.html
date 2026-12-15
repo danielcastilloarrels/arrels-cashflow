@@ -368,8 +368,9 @@ async function loadSidebar(){
 
 // ── DASHBOARD ─────────────────────────────────────────────────────────────────
 pages.dashboard=async()=>{
-  const d=await api.get('/api/dashboard');
+  const [d, ivaRes]=await Promise.all([api.get('/api/dashboard'), api.get('/api/iva')]);
   const fc=d.forecast||[];
+  const ivaData=ivaRes.data||[];
   const today=new Date().toLocaleDateString('es-ES',{day:'2-digit',month:'long',year:'numeric'});
 
   const alertSection=`
@@ -391,7 +392,6 @@ pages.dashboard=async()=>{
         <div class="alert-amount">${fmt(d.alerts.confirming.amount)}</div>
       </div>
     </div>`;
-
 
   const html=`
     <div class="page-top">
@@ -415,7 +415,7 @@ pages.dashboard=async()=>{
       </div>
       <div style="height:220px"><canvas id="chart-neto"></canvas></div>
     </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
       <div class="card chart-card">
         <div class="section-title">AR — próximos cobros por semana</div>
         <div class="chart-wrap"><canvas id="chart-cobros"></canvas></div>
@@ -427,6 +427,10 @@ pages.dashboard=async()=>{
       <div class="card chart-card">
         <div class="section-title">Confirming — vencimientos por semana</div>
         <div class="chart-wrap"><canvas id="chart-conf"></canvas></div>
+      </div>
+      <div class="card chart-card">
+        <div class="section-title">IVA neto mensual (a ingresar en Hacienda)</div>
+        <div class="chart-wrap"><canvas id="chart-iva-dash"></canvas></div>
       </div>
     </div>`;
 
@@ -442,57 +446,48 @@ pages.dashboard=async()=>{
     data:{
       labels:fc.map(w=>w.label),
       datasets:[
-        {
-          label:'Neto semanal',
-          data:fc.map(w=>w.neto),
+        {label:'Neto semanal',data:fc.map(w=>w.neto),
           backgroundColor:fc.map(w=>w.neto>=0?'rgba(22,163,74,.75)':'rgba(220,38,38,.75)'),
-          borderRadius:4,borderSkipped:false,
-          yAxisID:'y',order:2,
-        },
-        {
-          label:'Acumulado',
-          type:'line',
-          data:acumData,
-          borderColor:'#2563eb',
-          backgroundColor:'rgba(37,99,235,0.07)',
-          fill:true,
-          borderWidth:2.5,pointRadius:0,
-          yAxisID:'y2',order:1,
-        }
+          borderRadius:4,borderSkipped:false,yAxisID:'y',order:2},
+        {label:'Acumulado',type:'line',data:acumData,
+          borderColor:'#2563eb',backgroundColor:'rgba(37,99,235,0.07)',fill:true,
+          borderWidth:2.5,pointRadius:0,yAxisID:'y2',order:1}
       ]
     },
-    options:{
-      responsive:true,maintainAspectRatio:false,
+    options:{responsive:true,maintainAspectRatio:false,
       interaction:{mode:'index',intersect:false},
-      plugins:{
-        legend:{display:false},
-        tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(c.raw)}}
-      },
+      plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(c.raw)}}},
       scales:{
         y:{position:'left',ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
         y2:{position:'right',ticks:{callback:v=>fmt(v),font:{size:10}},grid:{drawOnChartArea:false}},
         x:{grid:{display:false},ticks:{font:{size:10}}}
-      }
-    }
+      }}
   });
 
-  // Chart: Cobros
-  const cobrosCtx=document.getElementById('chart-cobros').getContext('2d');
-  new Chart(cobrosCtx,{type:'bar',data:{labels:fc.map(w=>w.label),datasets:[{label:'Cobros',data:fc.map(w=>w.ingresos),backgroundColor:'rgba(220,38,38,.7)',borderRadius:3}]},
-    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
-      scales:{y:{ticks:{callback:v=>fmt(v)},grid:{color:'#f3f4f6'}},x:{grid:{display:false}}}}});
+  const barOpts=(color)=>({responsive:true,maintainAspectRatio:false,
+    plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
+    scales:{y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},x:{grid:{display:false},ticks:{font:{size:10}}}}});
 
-  // Chart: Pagos
-  const pagosCtx=document.getElementById('chart-pagos').getContext('2d');
-  new Chart(pagosCtx,{type:'bar',data:{labels:fc.map(w=>w.label),datasets:[{label:'Pagos',data:fc.map(w=>w.pagos),backgroundColor:'rgba(37,99,235,.7)',borderRadius:3}]},
-    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
-      scales:{y:{ticks:{callback:v=>fmt(v)},grid:{color:'#f3f4f6'}},x:{grid:{display:false}}}}});
+  new Chart(document.getElementById('chart-cobros').getContext('2d'),
+    {type:'bar',data:{labels:fc.map(w=>w.label),datasets:[{label:'Cobros',data:fc.map(w=>w.ingresos),backgroundColor:'rgba(22,163,74,.7)',borderRadius:3}]},options:barOpts()});
 
-  // Chart: Confirming
-  const confCtx=document.getElementById('chart-conf').getContext('2d');
-  new Chart(confCtx,{type:'bar',data:{labels:fc.map(w=>w.label),datasets:[{label:'Confirming',data:fc.map(w=>w.confirming),backgroundColor:'rgba(217,119,6,.7)',borderRadius:3}]},
-    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
-      scales:{y:{ticks:{callback:v=>fmt(v)},grid:{color:'#f3f4f6'}},x:{grid:{display:false}}}}});
+  new Chart(document.getElementById('chart-pagos').getContext('2d'),
+    {type:'bar',data:{labels:fc.map(w=>w.label),datasets:[{label:'Pagos',data:fc.map(w=>w.pagos),backgroundColor:'rgba(220,38,38,.7)',borderRadius:3}]},options:barOpts()});
+
+  new Chart(document.getElementById('chart-conf').getContext('2d'),
+    {type:'bar',data:{labels:fc.map(w=>w.label),datasets:[{label:'Confirming',data:fc.map(w=>w.confirming),backgroundColor:'rgba(217,119,6,.7)',borderRadius:3}]},options:barOpts()});
+
+  if(ivaData.length){
+    new Chart(document.getElementById('chart-iva-dash').getContext('2d'),{type:'bar',
+      data:{labels:ivaData.map(d=>d.mes),datasets:[
+        {label:'IVA repercutido',data:ivaData.map(d=>d.iva_cobros),backgroundColor:'rgba(22,163,74,.6)',borderRadius:3,stack:'s'},
+        {label:'IVA soportado',data:ivaData.map(d=>-d.iva_pagos),backgroundColor:'rgba(220,38,38,.6)',borderRadius:3,stack:'s'},
+      ]},
+      options:{responsive:true,maintainAspectRatio:false,
+        plugins:{legend:{position:'bottom',labels:{boxWidth:10,font:{size:10}}},
+          tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(Math.abs(c.raw))}}},
+        scales:{y:{ticks:{callback:v=>fmt(Math.abs(v)),font:{size:10}},grid:{color:'#f3f4f6'}},x:{grid:{display:false},ticks:{font:{size:10}}}}}});
+  }
 };
 
 // ── TESORERÍA ──────────────────────────────────────────────────────────────────
@@ -523,8 +518,9 @@ function switchTab(id,btn){
   btn.classList.add('active');
   document.getElementById('tab-'+id).classList.add('active');
 }
-let _arF={q:'',cliente:'',categoria:'',estado:''};
-let _apF={q:'',proveedor:'',categoria:'',estado:''};
+let _arF={q:'',cliente:'',categoria:'',estado:'',vtoD:'',vtoH:''};
+let _apF={q:'',proveedor:'',categoria:'',estado:'',vtoD:'',vtoH:''};
+let _cfF={q:'',proveedor:'',estado:'',vtoD:'',vtoH:''};
 
 function renderARTab(){
   const pend=_arData.filter(r=>['Pendiente','Parcialmente cobrado'].includes(r.estado));
@@ -533,7 +529,7 @@ function renderARTab(){
   const rows=_arData.map(r=>{
     const est=isVencido(r.fecha_vto,r.estado)?'Vencido':r.estado;
     return `<tr data-q="${(r.cliente||'').toLowerCase()} ${(r.nro_factura||'').toLowerCase()} ${(r.categoria||'').toLowerCase()}"
-      data-cliente="${r.cliente||''}" data-categoria="${r.categoria||''}" data-estado="${est}">
+      data-cliente="${r.cliente||''}" data-categoria="${r.categoria||''}" data-estado="${est}" data-vto="${r.fecha_vto||''}">
       <td>${r.id}</td><td>${r.cliente||'—'}</td><td>${r.nro_factura||'—'}</td>
       <td>${r.categoria||'—'}</td><td>${dateLabel(r.fecha_factura)}</td><td>${dateLabel(r.fecha_vto)}</td>
       <td class="td-num">${fmt(r.base_imponible)}</td><td class="td-num">${fmt(r.iva)}</td>
@@ -549,9 +545,9 @@ function renderARTab(){
     <div class="kpi-card"><div class="kpi-label">Facturas pendientes</div><div class="kpi-value">${pend.length}</div></div>
     <div class="kpi-card"><div class="kpi-label">Vencidas</div><div class="kpi-value td-amt-neg">${venc.length}</div></div>
   </div>
-  <div class="toolbar">
+  <div class="toolbar" style="flex-wrap:wrap;gap:6px;align-items:center">
     <div class="toolbar-left" style="flex-wrap:wrap;gap:6px">
-      <input class="search-box" placeholder="Buscar..." oninput="_arF.q=this.value;applyARF()" style="width:160px">
+      <input class="search-box" placeholder="Buscar..." oninput="_arF.q=this.value;applyARF()" style="width:140px">
       <select class="filter-sel" onchange="_arF.cliente=this.value;applyARF()">
         <option value="">Todos clientes</option>${clientes.map(c=>`<option>${c}</option>`).join('')}
       </select>
@@ -561,6 +557,8 @@ function renderARTab(){
       <select class="filter-sel" onchange="_arF.estado=this.value;applyARF()">
         <option value="">Todos estados</option>${estados.map(e=>`<option>${e}</option>`).join('')}
       </select>
+      <label style="font-size:12px;color:var(--gray);white-space:nowrap">F.Vto desde <input type="date" class="form-input" style="width:130px;padding:4px 8px;display:inline-block" onchange="_arF.vtoD=this.value;applyARF()"></label>
+      <label style="font-size:12px;color:var(--gray);white-space:nowrap">hasta <input type="date" class="form-input" style="width:130px;padding:4px 8px;display:inline-block" onchange="_arF.vtoH=this.value;applyARF()"></label>
     </div>
     <div style="display:flex;gap:8px">
       <button class="btn btn-ghost" onclick="downloadXLS(_arData,'cobros')">⬇ XLS</button>
@@ -574,10 +572,13 @@ function renderARTab(){
 }
 function applyARF(){
   document.querySelectorAll('#tbody-ar tr').forEach(r=>{
+    const vto=r.dataset.vto||'';
     const show=(!_arF.q||r.dataset.q.includes(_arF.q.toLowerCase()))
       &&(!_arF.cliente||r.dataset.cliente===_arF.cliente)
       &&(!_arF.categoria||r.dataset.categoria===_arF.categoria)
-      &&(!_arF.estado||r.dataset.estado===_arF.estado);
+      &&(!_arF.estado||r.dataset.estado===_arF.estado)
+      &&(!_arF.vtoD||vto>=_arF.vtoD)
+      &&(!_arF.vtoH||vto<=_arF.vtoH);
     r.style.display=show?'':'none';
   });
 }
@@ -588,7 +589,7 @@ function renderAPTab(){
   const rows=_apData.map(r=>{
     const est=isVencido(r.fecha_vto,r.estado)?'Vencido':r.estado;
     return `<tr data-q="${(r.proveedor||'').toLowerCase()} ${(r.nro_factura||'').toLowerCase()} ${(r.categoria||'').toLowerCase()}"
-      data-proveedor="${r.proveedor||''}" data-categoria="${r.categoria||''}" data-estado="${est}">
+      data-proveedor="${r.proveedor||''}" data-categoria="${r.categoria||''}" data-estado="${est}" data-vto="${r.fecha_vto||''}">
       <td>${r.id}</td><td>${r.proveedor||'—'}</td><td>${r.nro_factura||'—'}</td>
       <td>${r.categoria||'—'}</td><td>${dateLabel(r.fecha_factura)}</td><td>${dateLabel(r.fecha_vto)}</td>
       <td class="td-num">${fmt(r.base_imponible)}</td><td class="td-num">${fmt(r.iva)}</td>
@@ -604,9 +605,9 @@ function renderAPTab(){
     <div class="kpi-card"><div class="kpi-label">Total pendiente</div><div class="kpi-value td-amt-neg">${fmt(totalPend)}</div></div>
     <div class="kpi-card"><div class="kpi-label">Facturas pendientes</div><div class="kpi-value">${pend.length}</div></div>
   </div>
-  <div class="toolbar">
+  <div class="toolbar" style="flex-wrap:wrap;gap:6px;align-items:center">
     <div class="toolbar-left" style="flex-wrap:wrap;gap:6px">
-      <input class="search-box" placeholder="Buscar..." oninput="_apF.q=this.value;applyAPF()" style="width:160px">
+      <input class="search-box" placeholder="Buscar..." oninput="_apF.q=this.value;applyAPF()" style="width:140px">
       <select class="filter-sel" onchange="_apF.proveedor=this.value;applyAPF()">
         <option value="">Todos proveedores</option>${proveedores.map(p=>`<option>${p}</option>`).join('')}
       </select>
@@ -616,6 +617,8 @@ function renderAPTab(){
       <select class="filter-sel" onchange="_apF.estado=this.value;applyAPF()">
         <option value="">Todos estados</option>${estados.map(e=>`<option>${e}</option>`).join('')}
       </select>
+      <label style="font-size:12px;color:var(--gray);white-space:nowrap">F.Vto desde <input type="date" class="form-input" style="width:130px;padding:4px 8px;display:inline-block" onchange="_apF.vtoD=this.value;applyAPF()"></label>
+      <label style="font-size:12px;color:var(--gray);white-space:nowrap">hasta <input type="date" class="form-input" style="width:130px;padding:4px 8px;display:inline-block" onchange="_apF.vtoH=this.value;applyAPF()"></label>
     </div>
     <div style="display:flex;gap:8px">
       <button class="btn btn-ghost" onclick="downloadXLS(_apData,'pagos')">⬇ XLS</button>
@@ -629,10 +632,13 @@ function renderAPTab(){
 }
 function applyAPF(){
   document.querySelectorAll('#tbody-ap tr').forEach(r=>{
+    const vto=r.dataset.vto||'';
     const show=(!_apF.q||r.dataset.q.includes(_apF.q.toLowerCase()))
       &&(!_apF.proveedor||r.dataset.proveedor===_apF.proveedor)
       &&(!_apF.categoria||r.dataset.categoria===_apF.categoria)
-      &&(!_apF.estado||r.dataset.estado===_apF.estado);
+      &&(!_apF.estado||r.dataset.estado===_apF.estado)
+      &&(!_apF.vtoD||vto>=_apF.vtoD)
+      &&(!_apF.vtoH||vto<=_apF.vtoH);
     r.style.display=show?'':'none';
   });
 }
@@ -641,25 +647,52 @@ function renderConfTab(){
   const total=pend.reduce((s,r)=>s+(+r.pendiente||0),0);
   const rows=_confData.map(r=>{
     const venc=isVencido(r.fecha_vto,r.estado);
-    return `<tr>
+    const est=venc?'Vencido':r.estado;
+    return `<tr data-q="${(r.proveedor||'').toLowerCase()} ${(r.nro_factura||'').toLowerCase()}"
+      data-proveedor="${r.proveedor||''}" data-estado="${est}" data-vto="${r.fecha_vto||''}">
     <td>${r.id}</td><td>${r.proveedor||'—'}</td><td>${r.nro_factura||'—'}</td>
     <td>${dateLabel(r.fecha_pago)}</td><td>${r.plazo_dias||'—'}</td><td>${dateLabel(r.fecha_vto)}</td>
     <td class="td-num">${fmt(r.importe)}</td><td class="td-num ${venc?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
-    <td>${statusBadge(venc?'Vencido':r.estado)}</td>
+    <td>${statusBadge(est)}</td>
     <td><button class="btn btn-danger" onclick="deleteConf('${r.id}')">✕</button></td>
   </tr>`;}).join('');
+  const provs=[...new Set(_confData.map(r=>r.proveedor).filter(Boolean))].sort();
   return `<div class="kpi-row" style="grid-template-columns:repeat(2,auto);justify-content:start">
     <div class="kpi-card"><div class="kpi-label">Total pendiente</div><div class="kpi-value">${fmt(total)}</div></div>
     <div class="kpi-card"><div class="kpi-label">Líneas pendientes</div><div class="kpi-value">${pend.length}</div></div>
   </div>
-  <div class="toolbar"><div class="toolbar-left"></div>
-    <button class="btn btn-ghost" onclick="downloadXLS(_confData,'confirming')">⬇ XLS</button>
-    <button class="btn btn-primary" onclick="openConfForm()">+ Nueva línea</button>
+  <div class="toolbar" style="flex-wrap:wrap;gap:6px;align-items:center">
+    <div class="toolbar-left" style="flex-wrap:wrap;gap:6px">
+      <input class="search-box" placeholder="Buscar..." oninput="_cfF.q=this.value;applyCFF()" style="width:140px">
+      <select class="filter-sel" onchange="_cfF.proveedor=this.value;applyCFF()">
+        <option value="">Todos proveedores</option>${provs.map(p=>`<option>${p}</option>`).join('')}
+      </select>
+      <select class="filter-sel" onchange="_cfF.estado=this.value;applyCFF()">
+        <option value="">Todos estados</option><option>Pendiente</option><option>Pagado</option><option>Vencido</option>
+      </select>
+      <label style="font-size:12px;color:var(--gray);white-space:nowrap">F.Vto desde <input type="date" class="form-input" style="width:130px;padding:4px 8px;display:inline-block" onchange="_cfF.vtoD=this.value;applyCFF()"></label>
+      <label style="font-size:12px;color:var(--gray);white-space:nowrap">hasta <input type="date" class="form-input" style="width:130px;padding:4px 8px;display:inline-block" onchange="_cfF.vtoH=this.value;applyCFF()"></label>
+    </div>
+    <div style="display:flex;gap:8px">
+      <button class="btn btn-ghost" onclick="downloadXLS(_confData,'confirming')">⬇ XLS</button>
+      <button class="btn btn-primary" onclick="openConfForm()">+ Nueva línea</button>
+    </div>
   </div>
-  <div class="tbl-wrap"><table>
+  <div class="tbl-wrap"><table id="tbl-cf">
     <thead><tr><th>#</th><th>Proveedor</th><th>Factura</th><th>F.Pago</th><th>Plazo días</th><th>F.Vto</th><th class="td-num">Importe</th><th class="td-num">Pendiente</th><th>Estado</th><th></th></tr></thead>
-    <tbody>${rows}</tbody>
+    <tbody id="tbody-cf">${rows}</tbody>
   </table></div>`;
+}
+function applyCFF(){
+  document.querySelectorAll('#tbody-cf tr').forEach(r=>{
+    const vto=r.dataset.vto||'';
+    const show=(!_cfF.q||r.dataset.q.includes(_cfF.q.toLowerCase()))
+      &&(!_cfF.proveedor||r.dataset.proveedor===_cfF.proveedor)
+      &&(!_cfF.estado||r.dataset.estado===_cfF.estado)
+      &&(!_cfF.vtoD||vto>=_cfF.vtoD)
+      &&(!_cfF.vtoH||vto<=_cfF.vtoH);
+    r.style.display=show?'':'none';
+  });
 }
 
 
@@ -756,58 +789,79 @@ async function submitConf(e){
 
 // ── FINANCIACIÓN ──────────────────────────────────────────────────────────────
 pages.financiacion=async()=>{
-  const confRes=await api.get('/api/conf');
+  const [confRes, dash]=await Promise.all([api.get('/api/conf'), api.get('/api/dashboard')]);
   const conf=confRes.data;
-  const pend=conf.filter(r=>r.estado==='Pendiente').reduce((s,r)=>s+(+r.pendiente||0),0);
-  const total=conf.reduce((s,r)=>s+(+r.importe||0),0);
-  const utilPct=total>0?Math.round(pend/total*100):0;
-  const utilClass=utilPct>80?'high':utilPct>60?'mid':'safe';
+  const fc=dash.forecast||[];
+  const bankTotal=dash.bank_total||0;
 
-  const byProv={};
-  conf.filter(r=>r.estado==='Pendiente').forEach(r=>{
-    if(!byProv[r.proveedor]) byProv[r.proveedor]={total:0,pend:0};
-    byProv[r.proveedor].total+=(+r.importe||0);
-    byProv[r.proveedor].pend+=(+r.pendiente||0);
+  const pendTotal=conf.filter(r=>r.estado==='Pendiente').reduce((s,r)=>s+(+r.pendiente||0),0);
+  const importeTotal=conf.reduce((s,r)=>s+(+r.importe||0),0);
+  const utilPct=importeTotal>0?Math.round(pendTotal/importeTotal*100):0;
+
+  // Vencimientos de confirming agrupados por semana del forecast
+  const vencByWeek=fc.map(w=>{
+    const wEnd=new Date(w.semana+'T00:00:00');
+    wEnd.setDate(wEnd.getDate()+6);
+    const wEndStr=wEnd.toISOString().slice(0,10);
+    return conf.filter(r=>r.estado==='Pendiente'&&r.fecha_vto>=w.semana&&r.fecha_vto<=wEndStr)
+               .reduce((s,r)=>s+(+r.pendiente||0),0);
   });
 
-  const utilBars=Object.entries(byProv).map(([prov,v])=>{
-    const pct=v.total>0?Math.round(v.pend/v.total*100):0;
-    const cls=pct>80?'high':pct>60?'mid':'safe';
-    return `<div class="util-bar-wrap">
-      <div class="util-bar-label"><span>${prov}</span><span>${fmt(v.pend)} / ${fmt(v.total)} · ${pct}%</span></div>
-      <div class="util-bar-bg"><div class="util-bar-fill ${cls}" style="width:${pct}%"></div></div>
-    </div>`;
-  }).join('') || '<div class="empty">Sin datos de confirming</div>';
+  // Próximos vencimientos relevantes (top 8 con mayor importe pendiente)
+  const proxVenc=conf.filter(r=>r.estado==='Pendiente'&&r.fecha_vto)
+    .sort((a,b)=>a.fecha_vto<b.fecha_vto?-1:1).slice(0,8);
 
-  const rows=conf.map(r=>{
-    const venc = isVencido(r.fecha_vto, r.estado);
-    return `<tr>
-    <td>${r.id}</td><td>${r.proveedor||'—'}</td><td>${r.nro_factura||'—'}</td>
-    <td>${dateLabel(r.fecha_pago)}</td><td>${r.plazo_dias||'—'} días</td>
-    <td>${dateLabel(r.fecha_vto)}</td>
-    <td class="td-num">${fmt(r.importe)}</td>
-    <td class="td-num ${venc?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
-    <td>${statusBadge(venc?'Vencido':r.estado)}</td>
-  </tr>`;}).join('');
+  // Disponibilidad proyectada: saldo actual + neto acumulado forecast
+  const dispData=fc.map((w,i)=>bankTotal+(fc.slice(0,i+1).reduce((s,x)=>s+x.neto,0)));
 
   document.getElementById('page-content').innerHTML=`
     <div class="page-top"><h1 class="page-title">Financiación</h1></div>
     <div class="kpi-row">
-      <div class="kpi-card"><div class="kpi-label">Total confirming</div><div class="kpi-value">${fmt(total)}</div></div>
-      <div class="kpi-card"><div class="kpi-label">Pendiente de pago</div><div class="kpi-value">${fmt(pend)}</div></div>
+      <div class="kpi-card"><div class="kpi-label">Total confirming</div><div class="kpi-value">${fmt(importeTotal)}</div></div>
+      <div class="kpi-card"><div class="kpi-label">Pendiente de pago</div><div class="kpi-value">${fmt(pendTotal)}</div></div>
       <div class="kpi-card"><div class="kpi-label">% Utilización</div><div class="kpi-value">${utilPct}%</div></div>
     </div>
-    <div class="card" style="padding:20px 24px;margin-bottom:20px">
-      <div class="section-title">Utilización por proveedor</div>
-      ${utilBars}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px">
+      <div class="card chart-card">
+        <div class="section-title">Vencimientos de confirming por semana</div>
+        <div class="chart-wrap"><canvas id="chart-fin-venc"></canvas></div>
+      </div>
+      <div class="card chart-card">
+        <div class="section-title">Disponibilidad proyectada (saldo + neto acumulado)</div>
+        <div class="chart-wrap"><canvas id="chart-fin-disp"></canvas></div>
+      </div>
     </div>
-    <div class="toolbar" style="margin-bottom:12px"><div></div>
-      <button class="btn btn-ghost" onclick="downloadXLS(_confData,'financiacion')">⬇ XLS</button>
-    </div>
-    <div class="tbl-wrap"><table>
-      <thead><tr><th>#</th><th>Proveedor</th><th>Factura</th><th>F.Pago</th><th>Plazo</th><th>F.Vto</th><th class="td-num">Importe</th><th class="td-num">Pendiente</th><th>Estado</th></tr></thead>
-      <tbody>${rows}</tbody>
-    </table></div>`;
+    <div class="card" style="padding:16px 20px">
+      <div class="section-title">Próximos vencimientos relevantes</div>
+      <div class="tbl-wrap"><table>
+        <thead><tr><th>Proveedor</th><th>Factura</th><th>F.Vto</th><th class="td-num">Pendiente</th><th>Estado</th></tr></thead>
+        <tbody>${proxVenc.map(r=>{const v=isVencido(r.fecha_vto,r.estado);return`<tr>
+          <td>${r.proveedor||'—'}</td><td>${r.nro_factura||'—'}</td><td>${dateLabel(r.fecha_vto)}</td>
+          <td class="td-num ${v?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
+          <td>${statusBadge(v?'Vencido':r.estado)}</td></tr>`;}).join('')||'<tr><td colspan="5" class="empty">Sin vencimientos pendientes</td></tr>'}
+        </tbody>
+      </table></div>
+    </div>`;
+
+  const opts=(color,fill=false)=>({responsive:true,maintainAspectRatio:false,
+    plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
+    scales:{y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},x:{grid:{display:false},ticks:{font:{size:10}}}}});
+
+  new Chart(document.getElementById('chart-fin-venc').getContext('2d'),{type:'bar',
+    data:{labels:fc.map(w=>w.label),datasets:[{label:'Confirming',data:vencByWeek,
+      backgroundColor:vencByWeek.map(v=>v>0?'rgba(217,119,6,.75)':'rgba(203,213,225,.4)'),borderRadius:3}]},
+    options:opts()});
+
+  new Chart(document.getElementById('chart-fin-disp').getContext('2d'),{type:'line',
+    data:{labels:fc.map(w=>w.label),datasets:[{label:'Disponibilidad',data:dispData,
+      borderColor:'#2563eb',backgroundColor:'rgba(37,99,235,0.08)',fill:true,
+      borderWidth:2.5,pointRadius:0}]},
+    options:{...opts(),plugins:{legend:{display:false},
+      tooltip:{callbacks:{label:c=>fmt(c.raw)}},
+      annotation:{drawTime:'afterDatasetsDraw'}},
+      scales:{y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'},
+        // zero line highlight
+      },x:{grid:{display:false},ticks:{font:{size:10}}}}}});
 };
 
 // ── BANCOS ─────────────────────────────────────────────────────────────────────
