@@ -442,6 +442,31 @@ async def get_iva():
             months[key]["iva_repercutido"] += float(row.get("ajuste_cobros") or 0)
             months[key]["iva_soportado"]   += float(row.get("ajuste_pagos")  or 0)
 
+    # Rellena meses vacíos: desde el primero con datos (o ene del año actual)
+    # hasta el mes actual + 3 meses hacia adelante, para que nunca falten meses.
+    today = date.today()
+    if months:
+        first_key = sorted(months.keys())[0]
+        start_yr, start_mo = int(first_key[:4]), int(first_key[5:])
+    else:
+        start_yr, start_mo = today.year, today.month
+
+    # mes fin = actual + 3
+    end_mo = today.month + 3
+    end_yr = today.year
+    while end_mo > 12:
+        end_mo -= 12
+        end_yr += 1
+
+    yr, mo = start_yr, start_mo
+    while (yr, mo) <= (end_yr, end_mo):
+        key = f"{yr}-{mo:02d}"
+        months.setdefault(key, {"mes": key, "iva_repercutido": 0.0, "iva_soportado": 0.0})
+        mo += 1
+        if mo > 12:
+            mo = 1
+            yr += 1
+
     result = []
     for key in sorted(months.keys()):
         m = months[key]
