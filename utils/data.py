@@ -77,7 +77,7 @@ def _retry(fn, retries: int = 4, base_wait: float = 5.0):
                 raise
 
 # ── CACHE (TTL 90s) ───────────────────────────────────────────────────────────
-_cache: TTLCache = TTLCache(maxsize=20, ttl=90)
+_cache: TTLCache = TTLCache(maxsize=20, ttl=300)
 
 def _cache_key(sheet_name: str) -> str:
     return sheet_name
