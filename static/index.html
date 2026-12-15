@@ -323,11 +323,44 @@ function downloadXLS(data, filename) {
 }
 
 // ── API ───────────────────────────────────────────────────────────────────────
+// ── API CACHE (precarga en segundo plano, invalida en escrituras) ─────────────
+const _apiCache = {};
+const _PREFETCH = ['/api/dashboard','/api/ar','/api/ap','/api/conf','/api/bank','/api/iva','/api/proj','/api/flows'];
+function prefetchAll(){
+  _PREFETCH.forEach(url=>{
+    fetch(url).then(r=>r.ok?r.json():null).then(d=>{ if(d) _apiCache[url]=d; }).catch(()=>{});
+  });
+}
 const api = {
-  async get(url){ const r=await fetch(url); if(!r.ok) throw new Error(r.statusText); return r.json(); },
-  async post(url,data){ const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}); return r.json(); },
-  async del(url){ const r=await fetch(url,{method:'DELETE'}); return r.json(); },
-  async put(url,data){ const r=await fetch(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}); return r.json(); },
+  async get(url){
+    if(_apiCache[url]) return _apiCache[url];
+    const r=await fetch(url);
+    if(!r.ok) throw new Error(r.statusText);
+    const d=await r.json();
+    _apiCache[url]=d;
+    return d;
+  },
+  async post(url,data){
+    const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    const d=await r.json();
+    Object.keys(_apiCache).forEach(k=>delete _apiCache[k]);
+    prefetchAll();
+    return d;
+  },
+  async del(url){
+    const r=await fetch(url,{method:'DELETE'});
+    const d=await r.json();
+    Object.keys(_apiCache).forEach(k=>delete _apiCache[k]);
+    prefetchAll();
+    return d;
+  },
+  async put(url,data){
+    const r=await fetch(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    const d=await r.json();
+    Object.keys(_apiCache).forEach(k=>delete _apiCache[k]);
+    prefetchAll();
+    return d;
+  },
 };
 
 // ── MODAL ─────────────────────────────────────────────────────────────────────
@@ -346,9 +379,11 @@ function navigate(page){
 }
 window.addEventListener('hashchange',()=>navigate(location.hash.slice(1)||'dashboard'));
 window.addEventListener('load',()=>{
+  prefetchAll();  // Precarga todos los datos en background inmediatamente
   loadSidebar();
   navigate(location.hash.slice(1)||'dashboard');
   setInterval(loadSidebar,90000);
+  setInterval(prefetchAll,240000); // Refresca caché del navegador cada 4 min
 });
 
 async function loadSidebar(){
@@ -507,16 +542,24 @@ function renderTesoreria(){
       <button class="tab-btn" onclick="switchTab('ap',this)">Pagos (AP)</button>
       <button class="tab-btn" onclick="switchTab('conf',this)">Confirming</button>
     </div>
-    <div id="tab-ar" class="tab-pane active">${renderARTab()}</div>
-    <div id="tab-ap" class="tab-pane">${renderAPTab()}</div>
-    <div id="tab-conf" class="tab-pane">${renderConfTab()}</div>`;
+    <div id="tab-ar" class="tab-pane active"></div>
+    <div id="tab-ap" class="tab-pane"></div>
+    <div id="tab-conf" class="tab-pane"></div>`;
   document.getElementById('page-content').innerHTML=html;
+  // Render solo el tab visible
+  document.getElementById('tab-ar').innerHTML=renderARTab();
 }
+const _tabRendered={ar:true,ap:false,conf:false};
 function switchTab(id,btn){
   document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
   document.querySelectorAll('.tab-pane').forEach(p=>p.classList.remove('active'));
   btn.classList.add('active');
   document.getElementById('tab-'+id).classList.add('active');
+  if(!_tabRendered[id]){
+    _tabRendered[id]=true;
+    if(id==='ap') document.getElementById('tab-ap').innerHTML=renderAPTab();
+    if(id==='conf') document.getElementById('tab-conf').innerHTML=renderConfTab();
+  }
 }
 let _arF={q:'',cliente:'',categoria:'',estado:'',vtoD:'',vtoH:''};
 let _apF={q:'',proveedor:'',categoria:'',estado:'',vtoD:'',vtoH:''};
