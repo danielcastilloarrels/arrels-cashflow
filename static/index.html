@@ -678,7 +678,7 @@ function renderTesoreria(){
         <div style="height:150px"><canvas id="chart-tes-ap"></canvas></div>
       </div>
       <div class="card chart-card" style="padding:14px 16px">
-        <div class="section-title" style="font-size:12px;margin-bottom:6px">Confirming: aperturas vs vencimientos</div>
+        <div class="section-title" style="font-size:12px;margin-bottom:6px">Confirming: disposiciones vs vencimientos</div>
         <div style="height:150px"><canvas id="chart-tes-conf"></canvas></div>
       </div>
     </div>`:'';
@@ -730,8 +730,8 @@ function _initTesCharts(){
     data:{
       labels:fc.map(w=>w.label),
       datasets:[
-        {label:'Aperturas',data:confNuevas,backgroundColor:'rgba(22,163,74,.7)',borderRadius:3},
-        {label:'Vencimientos',data:fc.map(w=>-w.confirming),backgroundColor:'rgba(217,119,6,.7)',borderRadius:3}
+        {label:'Disposiciones (banco paga proveedor)',data:confNuevas,backgroundColor:'rgba(22,163,74,.7)',borderRadius:3},
+        {label:'Vencimientos (empresa paga banco)',data:fc.map(w=>-w.confirming),backgroundColor:'rgba(217,119,6,.7)',borderRadius:3}
       ]
     },
     options:{responsive:true,maintainAspectRatio:false,
