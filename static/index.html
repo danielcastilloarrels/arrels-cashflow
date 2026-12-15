@@ -554,21 +554,19 @@ pages.dashboard=async()=>{
       </div>
     </div>
 
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
-      <div class="card chart-card">
-        <div class="section-title">Confirming disponible semanal</div>
-        <div style="font-size:11px;color:var(--gray);margin-bottom:6px">🟩 Libera (vencimientos) · 🟥 Dispone (AP+IVA) · <span style="color:#2563eb">— Disponible</span></div>
-        <div style="height:220px"><canvas id="chart-conf-disp"></canvas></div>
-      </div>
-      <div class="card chart-card">
-        <div class="section-title">Caja disponible semanal</div>
-        <div style="font-size:11px;color:var(--gray);margin-bottom:6px">🟩 Cobros AR · 🟧 Venc.conf · 🟥 Pagos caja · <span style="color:#0ea5e9">— Caja</span></div>
-        <div style="height:220px"><canvas id="chart-caja-disp"></canvas></div>
-      </div>
+    <div class="card chart-card" style="margin-bottom:16px">
+      <div class="section-title">Confirming disponible semanal</div>
+      <div style="font-size:11px;color:var(--gray);margin-bottom:6px">🟩 Libera (vencimientos) · 🟥 Dispone (AP+IVA) · <span style="color:#2563eb">— Disponible (eje dcha.)</span></div>
+      <div style="height:230px"><canvas id="chart-conf-disp"></canvas></div>
+    </div>
+    <div class="card chart-card" style="margin-bottom:16px">
+      <div class="section-title">Caja disponible semanal</div>
+      <div style="font-size:11px;color:var(--gray);margin-bottom:6px">🟩 Cobros AR · 🟧 Venc.conf · 🟥 Pagos caja · <span style="color:#0ea5e9">— Caja (eje dcha.)</span></div>
+      <div style="height:230px"><canvas id="chart-caja-disp"></canvas></div>
     </div>
     <div class="card chart-card" style="margin-bottom:16px">
       <div class="section-title">Disponibilidad total (caja + confirming)</div>
-      <div style="height:200px"><canvas id="chart-total-disp"></canvas></div>
+      <div style="height:220px"><canvas id="chart-total-disp"></canvas></div>
     </div>`;
 
   document.getElementById('page-content').innerHTML=html;
@@ -584,7 +582,7 @@ pages.dashboard=async()=>{
     scales:{
       y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
       y2:{position:'right',ticks:{callback:v=>fmt(v),font:{size:10}},grid:{drawOnChartArea:false}},
-      x:{grid:{display:false},ticks:{font:{size:10},maxTicksLimit:7}}
+      x:{grid:{display:false},ticks:{font:{size:10},maxRotation:45,minRotation:30}}
     }
   });
 
@@ -620,19 +618,16 @@ pages.dashboard=async()=>{
     options:dualOpts()
   }));
 
-  // ── Gráfico C: Total agregado ─────────────────────────────────────────
+  // ── Gráfico C: Total agregado (barras apiladas) ───────────────────────────
   _extraCharts.push(new Chart(document.getElementById('chart-total-disp').getContext('2d'),{
-    type:'line',
+    type:'bar',
     data:{
       labels:simData.map(w=>w.label),
       datasets:[
-        {label:'Confirming disponible',data:simData.map(w=>w.confSaldoFinal),
-          borderColor:'#2563eb',backgroundColor:'rgba(37,99,235,0.08)',fill:true,borderWidth:2,pointRadius:0},
         {label:'Caja',data:simData.map(w=>w.cajaSaldoFinal),
-          borderColor:'#16a34a',backgroundColor:'rgba(22,163,74,0.08)',fill:true,borderWidth:2,pointRadius:0},
-        {label:'Total disponible',data:simData.map(w=>w.confSaldoFinal+w.cajaSaldoFinal),
-          borderColor:'#0ea5e9',backgroundColor:'rgba(14,165,233,0.12)',fill:true,borderWidth:3,pointRadius:2,
-          pointBackgroundColor:'#0ea5e9'}
+          backgroundColor:'rgba(22,163,74,.75)',borderRadius:0,stack:'disp'},
+        {label:'Confirming disponible',data:simData.map(w=>w.confSaldoFinal),
+          backgroundColor:'rgba(37,99,235,.75)',borderRadius:3,stack:'disp'}
       ]
     },
     options:{
@@ -640,11 +635,16 @@ pages.dashboard=async()=>{
       interaction:{mode:'index',intersect:false},
       plugins:{
         legend:{position:'bottom',labels:{font:{size:10},padding:10,boxWidth:12}},
-        tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(c.raw)}}
+        tooltip:{
+          callbacks:{
+            label:c=>c.dataset.label+': '+fmt(c.raw),
+            footer:items=>'Total: '+fmt(items.reduce((s,i)=>s+i.raw,0))
+          }
+        }
       },
       scales:{
-        y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
-        x:{grid:{display:false},ticks:{font:{size:10},maxTicksLimit:7}}
+        y:{stacked:true,ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
+        x:{stacked:true,grid:{display:false},ticks:{font:{size:10},maxRotation:45,minRotation:30}}
       }
     }
   }));
