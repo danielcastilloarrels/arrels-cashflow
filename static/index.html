@@ -480,7 +480,7 @@ pages.dashboard=async()=>{
         <div class="chart-wrap"><canvas id="chart-conf"></canvas></div>
       </div>
       <div class="card chart-card">
-        <div class="section-title">IVA neto mensual (positivo = Hacienda devuelve)</div>
+        <div class="section-title">IVA — cuota mensual <span style="font-weight:400;color:var(--gray)">(rojo=A ingresar · verde=A devolver)</span></div>
         <div class="chart-wrap"><canvas id="chart-iva-dash"></canvas></div>
       </div>
     </div>`;
@@ -529,7 +529,7 @@ pages.dashboard=async()=>{
     {type:'bar',data:{labels:fc.map(w=>w.label),datasets:[{label:'Confirming',data:fc.map(w=>w.confirming),backgroundColor:'rgba(217,119,6,.7)',borderRadius:3}]},options:barOpts()});
 
   if(ivaData.length){
-    // Mapear IVA mensual a la última semana de cada mes (misma escala semanal)
+    // Mapear cuota IVA mensual a la última semana de cada mes (misma escala semanal)
     const _ivaLastWeek = w => {
       const [y,m,d]=w.semana.split('-').map(Number);
       const next=new Date(y,m-1,d+7);
@@ -537,15 +537,18 @@ pages.dashboard=async()=>{
       const nextM=`${next.getFullYear()}-${String(next.getMonth()+1).padStart(2,'0')}`;
       return curM!==nextM ? (ivaData.find(x=>x.mes===curM)||null) : null;
     };
+    const ivaByWeek=fc.map(w=>{const m=_ivaLastWeek(w);return m?m.cuota:null;});
     new Chart(document.getElementById('chart-iva-dash').getContext('2d'),{type:'bar',
       data:{labels:fc.map(w=>w.label),datasets:[
-        {label:'IVA soportado (a recuperar)',data:fc.map(w=>{const m=_ivaLastWeek(w);return m?m.iva_pagos:0;}),backgroundColor:'rgba(22,163,74,.6)',borderRadius:3,stack:'s'},
-        {label:'IVA repercutido (a pagar)',data:fc.map(w=>{const m=_ivaLastWeek(w);return m?-m.iva_cobros:0;}),backgroundColor:'rgba(220,38,38,.6)',borderRadius:3,stack:'s'},
+        {label:'Cuota IVA',
+          data:ivaByWeek,
+          backgroundColor:ivaByWeek.map(v=>v==null?'transparent':v>0?'rgba(220,38,38,.65)':'rgba(22,163,74,.65)'),
+          borderRadius:3},
       ]},
       options:{responsive:true,maintainAspectRatio:false,
-        plugins:{legend:{position:'bottom',labels:{boxWidth:10,font:{size:10}}},
-          tooltip:{callbacks:{label:c=>c.raw!==0?c.dataset.label+': '+fmt(Math.abs(c.raw)):null}}},
-        scales:{y:{ticks:{callback:v=>fmt(Math.abs(v)),font:{size:10}},grid:{color:'#f3f4f6'}},x:{grid:{display:false},ticks:{font:{size:10}}}}}});
+        plugins:{legend:{display:false},
+          tooltip:{callbacks:{label:c=>c.raw==null?null:c.raw>0?'A ingresar: '+fmt(c.raw):'A devolver: '+fmt(Math.abs(c.raw))}}},
+        scales:{y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},x:{grid:{display:false},ticks:{font:{size:10}}}}}});
   }
 };
 
@@ -1200,46 +1203,85 @@ async function undoLastImport(){
 // ── IVA ───────────────────────────────────────────────────────────────────────
 pages.iva=async()=>{
   const [res, ajRes]=await Promise.all([api.get('/api/iva'), api.get('/api/iva-ajustes')]);
-  const data=res.data;
+  const data=res.data||[];
   const ajustes=ajRes.data||[];
+
+  // Hero: use current month if it has data, otherwise the most recent month
   const curMonth=new Date().toISOString().slice(0,7);
-  const cur=data.find(d=>d.mes===curMonth)||{iva_cobros:0,iva_pagos:0,neto:0};
-  const rows=data.slice().reverse().map(d=>`<tr>
-    <td>${d.mes}</td>
-    <td class="td-num td-amt-pos">${fmt(d.iva_cobros)}</td>
-    <td class="td-num td-amt-neg">${fmt(d.iva_pagos)}</td>
-    <td class="td-num ${d.neto<0?'td-amt-neg':'td-amt-pos'}">${fmt(Math.abs(d.neto))}</td>
-    <td>${d.neto<0?'<span class="badge badge-pendiente">A ingresar</span>':'<span class="badge badge-cobrado">A devolver</span>'}</td>
-  </tr>`).join('');
+  const heroMonth=data.find(d=>d.mes===curMonth)||(data.length?data[data.length-1]:null);
+  const heroRep=heroMonth?heroMonth.iva_repercutido:0;
+  const heroSop=heroMonth?heroMonth.iva_soportado:0;
+  const heroCuota=heroMonth?heroMonth.cuota:0;
+  const heroLabel=heroMonth?heroMonth.mes_label:'—';
+  const heroVto=heroMonth?heroMonth.vto_hacienda:'—';
+
+  // Table rows — most recent first
+  const rows=data.slice().reverse().map(d=>{
+    const aIngresar=d.cuota>0;
+    const aDevolver=d.cuota<0;
+    let estadoBadge, vtoCell;
+    if(aIngresar){
+      estadoBadge='<span class="badge badge-pendiente">A ingresar</span>';
+      vtoCell=`<span style="font-size:10px;color:var(--gray)">pago a Hacienda</span><br>${d.vto_hacienda}`;
+    } else if(aDevolver){
+      estadoBadge='<span class="badge badge-cobrado">A devolver</span>';
+      vtoCell=`<span style="font-size:10px;color:var(--gray)">devolución Hacienda</span><br>${d.vto_hacienda}`;
+    } else {
+      estadoBadge='<span class="badge badge-cancelado">Equilibrado</span>';
+      vtoCell='—';
+    }
+    return `<tr>
+      <td style="font-weight:500">${d.mes_label}</td>
+      <td class="td-num td-amt-neg">${fmt(d.iva_repercutido)}</td>
+      <td class="td-num td-amt-pos">${fmt(d.iva_soportado)}</td>
+      <td class="td-num ${aIngresar?'td-amt-neg':aDevolver?'td-amt-pos':''}" style="font-weight:600">${fmt(Math.abs(d.cuota))}</td>
+      <td>${estadoBadge}</td>
+      <td style="font-size:12px;line-height:1.4">${vtoCell}</td>
+    </tr>`;
+  }).join('');
 
   const ajRows=ajustes.map(a=>`<tr>
     <td>${a.mes}</td><td>${a.concepto||'—'}</td>
-    <td class="td-num ${+a.ajuste_cobros>0?'td-amt-pos':''}">${+a.ajuste_cobros?fmt(a.ajuste_cobros):'—'}</td>
-    <td class="td-num ${+a.ajuste_pagos>0?'td-amt-neg':''}">${+a.ajuste_pagos?fmt(a.ajuste_pagos):'—'}</td>
+    <td class="td-num ${+a.ajuste_cobros>0?'td-amt-neg':''}">${+a.ajuste_cobros?fmt(a.ajuste_cobros):'—'}</td>
+    <td class="td-num ${+a.ajuste_pagos>0?'td-amt-pos':''}">${+a.ajuste_pagos?fmt(a.ajuste_pagos):'—'}</td>
     <td>${a.notas||'—'}</td>
     <td><button class="btn btn-danger" onclick="deleteIvaAjuste('${a.id}')">✕</button></td>
   </tr>`).join('');
 
   document.getElementById('page-content').innerHTML=`
-    <div class="page-top"><h1 class="page-title">IVA</h1></div>
+    <div class="page-top"><h1 class="page-title">IVA mensual</h1></div>
     <div class="card iva-hero">
       <div>
-        <div class="iva-hero-label">IVA este mes · ${curMonth}</div>
-        <div class="iva-hero-amount ${cur.neto<0?'pagar':'devolver'}">${fmt(Math.abs(cur.neto))}</div>
-        <div class="iva-hero-detail">${cur.neto<0?'A ingresar en Hacienda':'A devolver por Hacienda'}</div>
+        <div class="iva-hero-label">${heroLabel}</div>
+        <div class="iva-hero-amount ${heroCuota>0?'pagar':'devolver'}">${fmt(Math.abs(heroCuota))}</div>
+        <div class="iva-hero-detail" style="margin-top:4px">
+          ${heroCuota>0
+            ? `A ingresar en Hacienda &nbsp;·&nbsp; Fecha límite pago: <strong>${heroVto}</strong>`
+            : heroCuota<0
+              ? `A devolver por Hacienda &nbsp;·&nbsp; Fecha solicitud devolución: <strong>${heroVto}</strong>`
+              : 'Liquidación equilibrada (cuota = 0)'}
+        </div>
       </div>
-      <div style="margin-left:40px;font-size:13px;color:var(--gray)">
-        <div>IVA repercutido (cobros): <strong>${fmt(cur.iva_cobros)}</strong></div>
-        <div>IVA soportado (pagos): <strong>${fmt(cur.iva_pagos)}</strong></div>
+      <div style="margin-left:40px;font-size:13px;color:var(--gray);line-height:1.8">
+        <div>IVA repercutido (ventas): <strong class="td-amt-neg">${fmt(heroRep)}</strong></div>
+        <div>IVA soportado (compras): <strong class="td-amt-pos">${fmt(heroSop)}</strong></div>
+        <div>Cuota neta: <strong class="${heroCuota>0?'td-amt-neg':heroCuota<0?'td-amt-pos':''}">${heroCuota>=0?'+':''}${fmt(heroCuota)}</strong></div>
       </div>
     </div>
     <div class="card chart-card" style="margin-bottom:20px">
-      <div class="section-title">IVA neto mensual (positivo = Hacienda devuelve)</div>
+      <div class="section-title">Cuota IVA mensual &nbsp;<span style="font-weight:400;color:var(--gray)">(rojo = A ingresar · verde = A devolver)</span></div>
       <div class="chart-wrap"><canvas id="chart-iva"></canvas></div>
     </div>
     <div class="tbl-wrap" style="margin-bottom:24px"><table>
-      <thead><tr><th>Mes</th><th class="td-num">IVA cobros</th><th class="td-num">IVA pagos</th><th class="td-num">Neto</th><th>Estado</th></tr></thead>
-      <tbody>${rows||'<tr><td colspan="5" class="empty">Sin datos</td></tr>'}</tbody>
+      <thead><tr>
+        <th>Mes</th>
+        <th class="td-num">IVA repercutido<br><span style="font-weight:400;text-transform:none">(ventas)</span></th>
+        <th class="td-num">IVA soportado<br><span style="font-weight:400;text-transform:none">(compras)</span></th>
+        <th class="td-num">Cuota neta</th>
+        <th>Estado</th>
+        <th>Fecha Hacienda</th>
+      </tr></thead>
+      <tbody>${rows||'<tr><td colspan="6" class="empty">Sin datos</td></tr>'}</tbody>
     </table></div>
     <div class="card" style="padding:16px 20px">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
@@ -1247,7 +1289,7 @@ pages.iva=async()=>{
         <button class="btn btn-primary" onclick="openIvaAjusteForm()">+ Añadir ajuste</button>
       </div>
       <div class="tbl-wrap"><table>
-        <thead><tr><th>Mes</th><th>Concepto</th><th class="td-num">Ajuste cobros</th><th class="td-num">Ajuste pagos</th><th>Notas</th><th></th></tr></thead>
+        <thead><tr><th>Mes</th><th>Concepto</th><th class="td-num">Ajuste repercutido</th><th class="td-num">Ajuste soportado</th><th>Notas</th><th></th></tr></thead>
         <tbody id="tbody-iva-aj">${ajRows||'<tr><td colspan="6" class="empty">Sin ajustes manuales</td></tr>'}</tbody>
       </table></div>
     </div>`;
@@ -1255,11 +1297,14 @@ pages.iva=async()=>{
   if(data.length){
     const ctx=document.getElementById('chart-iva').getContext('2d');
     if(currentChart) currentChart.destroy();
+    // cuota>0 = A ingresar = red (salida de caja); cuota<0 = A devolver = green (entrada)
     currentChart=new Chart(ctx,{type:'bar',
-      data:{labels:data.map(d=>d.mes),datasets:[{label:'IVA neto',data:data.map(d=>d.neto),
-        backgroundColor:data.map(d=>d.neto>0?'rgba(220,38,38,.7)':'rgba(22,163,74,.7)'),borderRadius:4}]},
-      options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
-        scales:{y:{ticks:{callback:v=>fmt(v)},grid:{color:'#f3f4f6'}},x:{grid:{display:false}}}}});
+      data:{labels:data.map(d=>d.mes_label),datasets:[{label:'Cuota IVA',data:data.map(d=>d.cuota),
+        backgroundColor:data.map(d=>d.cuota>0?'rgba(220,38,38,.7)':'rgba(22,163,74,.7)'),borderRadius:4}]},
+      options:{responsive:true,maintainAspectRatio:false,
+        plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>c.raw>0?'A ingresar: '+fmt(c.raw):'A devolver: '+fmt(Math.abs(c.raw))}}},
+        scales:{y:{ticks:{callback:v=>fmt(v)},grid:{color:'#f3f4f6'}},x:{grid:{display:false},ticks:{font:{size:10}}}}
+      }});
   }
 };
 

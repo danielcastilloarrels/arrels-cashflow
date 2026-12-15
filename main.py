@@ -345,6 +345,15 @@ async def import_bancos(request: Request):
     return {"ok": True, "data": df_to_records(df)}
 
 # ── IVA ───────────────────────────────────────────────────────────────────────
+_MESES_ES = ["Enero","Febrero","Marzo","Abril","Mayo","Junio",
+             "Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"]
+
+def _iva_vto(year: int, month: int) -> str:
+    """20 del mes siguiente como DD/MM/YYYY."""
+    if month == 12:
+        return f"20/01/{year + 1}"
+    return f"20/{(month + 1):02d}/{year}"
+
 @app.get("/api/iva")
 async def get_iva():
     ar = load_ar()
@@ -353,42 +362,49 @@ async def get_iva():
 
     months: dict[str, dict] = {}
 
-    # IVA cobrado (AR)
+    # IVA repercutido (AR) — criterio devengo: TODAS las facturas por fecha_factura
     if not ar.empty:
         for _, row in ar.iterrows():
-            if row.get("estado") not in ("Cobrado", "Parcialmente cobrado"): continue
             d = _parse_date(row.get("fecha_factura"))
             if not d: continue
             key = f"{d.year}-{d.month:02d}"
-            months.setdefault(key, {"mes": key, "iva_cobros": 0.0, "iva_pagos": 0.0})
-            months[key]["iva_cobros"] += float(row.get("iva") or 0)
+            months.setdefault(key, {"mes": key, "iva_repercutido": 0.0, "iva_soportado": 0.0})
+            months[key]["iva_repercutido"] += float(row.get("iva") or 0)
 
-    # IVA soportado (AP)
+    # IVA soportado (AP) — criterio devengo: TODAS las facturas por fecha_factura
     if not ap.empty:
         for _, row in ap.iterrows():
-            if row.get("estado") != "Pagado": continue
             d = _parse_date(row.get("fecha_factura"))
             if not d: continue
             key = f"{d.year}-{d.month:02d}"
-            months.setdefault(key, {"mes": key, "iva_cobros": 0.0, "iva_pagos": 0.0})
-            months[key]["iva_pagos"] += float(row.get("iva") or 0)
+            months.setdefault(key, {"mes": key, "iva_repercutido": 0.0, "iva_soportado": 0.0})
+            months[key]["iva_soportado"] += float(row.get("iva") or 0)
 
     # Ajustes manuales
     if not ajustes.empty:
         for _, row in ajustes.iterrows():
             key = str(row.get("mes", "")).strip()
             if not key: continue
-            months.setdefault(key, {"mes": key, "iva_cobros": 0.0, "iva_pagos": 0.0})
-            months[key]["iva_cobros"] += float(row.get("ajuste_cobros") or 0)
-            months[key]["iva_pagos"]  += float(row.get("ajuste_pagos")  or 0)
+            months.setdefault(key, {"mes": key, "iva_repercutido": 0.0, "iva_soportado": 0.0})
+            months[key]["iva_repercutido"] += float(row.get("ajuste_cobros") or 0)
+            months[key]["iva_soportado"]   += float(row.get("ajuste_pagos")  or 0)
 
     result = []
     for key in sorted(months.keys()):
         m = months[key]
-        m["neto"] = round(m["iva_pagos"] - m["iva_cobros"], 2)  # positivo = Hacienda devuelve
-        m["iva_cobros"] = round(m["iva_cobros"], 2)
-        m["iva_pagos"]  = round(m["iva_pagos"],  2)
-        result.append(m)
+        yr, mo = int(key[:4]), int(key[5:])
+        # cuota = repercutido - soportado
+        # positivo → A INGRESAR en Hacienda (salida de caja)
+        # negativo → A DEVOLVER por Hacienda (entrada de caja)
+        cuota = round(m["iva_repercutido"] - m["iva_soportado"], 2)
+        result.append({
+            "mes":            key,
+            "mes_label":      f"{_MESES_ES[mo - 1]} {yr}",
+            "iva_repercutido": round(m["iva_repercutido"], 2),
+            "iva_soportado":   round(m["iva_soportado"],   2),
+            "cuota":           cuota,          # + = a pagar, - = a devolver
+            "vto_hacienda":    _iva_vto(yr, mo),
+        })
 
     return {"data": result}
 
