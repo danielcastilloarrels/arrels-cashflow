@@ -535,6 +535,9 @@ pages.tesoreria=async()=>{
   renderTesoreria();
 };
 function renderTesoreria(){
+  // Reset sort + tab state al reentrar
+  _arSort={col:'',dir:1}; _apSort={col:'',dir:1}; _cfSort={col:'',dir:1};
+  _tabRendered.ar=true; _tabRendered.ap=false; _tabRendered.conf=false;
   const html=`
     <div class="page-top"><h1 class="page-title">Tesorería</h1></div>
     <div class="tabs">
@@ -546,7 +549,6 @@ function renderTesoreria(){
     <div id="tab-ap" class="tab-pane"></div>
     <div id="tab-conf" class="tab-pane"></div>`;
   document.getElementById('page-content').innerHTML=html;
-  // Render solo el tab visible
   document.getElementById('tab-ar').innerHTML=renderARTab();
 }
 const _tabRendered={ar:true,ap:false,conf:false};
@@ -564,12 +566,23 @@ function switchTab(id,btn){
 let _arF={q:'',cliente:'',categoria:'',estado:'',vtoD:'',vtoH:''};
 let _apF={q:'',proveedor:'',categoria:'',estado:'',vtoD:'',vtoH:''};
 let _cfF={q:'',proveedor:'',estado:'',vtoD:'',vtoH:''};
+let _arSort={col:'',dir:1}, _apSort={col:'',dir:1}, _cfSort={col:'',dir:1};
+function _sortData(arr,col,dir){
+  if(!col) return arr;
+  return [...arr].sort((a,b)=>{
+    const va=a[col],vb=b[col];
+    const na=+va,nb=+vb;
+    if(va!==''&&vb!==''&&!isNaN(na)&&!isNaN(nb)) return (na-nb)*dir;
+    return String(va||'').localeCompare(String(vb||''),undefined,{numeric:true})*dir;
+  });
+}
+function _th(label,col,st,fn,cls=''){
+  const on=st.col===col,arr=on?(st.dir===1?' ▲':' ▼'):'';
+  return `<th class="${cls}" style="cursor:pointer;user-select:none;white-space:nowrap" onclick="${fn}('${col}')">${label}<span style="color:var(--blue);font-size:10px">${arr}</span></th>`;
+}
 
-function renderARTab(){
-  const pend=_arData.filter(r=>['Pendiente','Parcialmente cobrado'].includes(r.estado));
-  const totalPend=pend.reduce((s,r)=>s+(+r.pendiente||0),0);
-  const venc=pend.filter(r=>isVencido(r.fecha_vto,r.estado));
-  const rows=_arData.map(r=>{
+function _arRows(data){
+  return data.map(r=>{
     const est=isVencido(r.fecha_vto,r.estado)?'Vencido':r.estado;
     return `<tr data-q="${(r.cliente||'').toLowerCase()} ${(r.nro_factura||'').toLowerCase()} ${(r.categoria||'').toLowerCase()}"
       data-cliente="${r.cliente||''}" data-categoria="${r.categoria||''}" data-estado="${est}" data-vto="${r.fecha_vto||''}">
@@ -580,6 +593,22 @@ function renderARTab(){
       <td>${statusBadge(est)}</td>
       <td><button class="btn btn-danger" onclick="deleteAR('${r.id}')">✕</button></td>
     </tr>`;}).join('');
+}
+function _arThead(){
+  const s=_arSort,f='sortAR';
+  return `${_th('#','id',s,f)}${_th('Cliente','cliente',s,f)}${_th('Factura','nro_factura',s,f)}${_th('Categoría','categoria',s,f)}${_th('F.Factura','fecha_factura',s,f)}${_th('F.Vto','fecha_vto',s,f)}${_th('Base Imp.','base_imponible',s,f,'td-num')}${_th('IVA','iva',s,f,'td-num')}${_th('Total','total',s,f,'td-num')}${_th('Pendiente','pendiente',s,f,'td-num')}<th>Estado</th><th></th>`;
+}
+function sortAR(col){
+  if(_arSort.col===col) _arSort.dir*=-1; else {_arSort.col=col;_arSort.dir=1;}
+  document.getElementById('thead-ar').innerHTML=_arThead();
+  document.getElementById('tbody-ar').innerHTML=_arRows(_sortData(_arData,_arSort.col,_arSort.dir));
+  applyARF();
+}
+function renderARTab(){
+  const pend=_arData.filter(r=>['Pendiente','Parcialmente cobrado'].includes(r.estado));
+  const totalPend=pend.reduce((s,r)=>s+(+r.pendiente||0),0);
+  const venc=pend.filter(r=>isVencido(r.fecha_vto,r.estado));
+  const rows=_arRows(_sortData(_arData,_arSort.col,_arSort.dir));
   const clientes=[...new Set(_arData.map(r=>r.cliente).filter(Boolean))].sort();
   const cats=[...new Set(_arData.map(r=>r.categoria).filter(Boolean))].sort();
   const estados=['Pendiente','Parcialmente cobrado','Cobrado','Vencido'];
@@ -609,7 +638,7 @@ function renderARTab(){
     </div>
   </div>
   <div class="tbl-wrap"><table id="tbl-ar">
-    <thead><tr><th>#</th><th>Cliente</th><th>Factura</th><th>Categoría</th><th>F.Factura</th><th>F.Vto</th><th class="td-num">Base Imp.</th><th class="td-num">IVA</th><th class="td-num">Total</th><th class="td-num">Pendiente</th><th>Estado</th><th></th></tr></thead>
+    <thead><tr id="thead-ar">${_arThead()}</tr></thead>
     <tbody id="tbody-ar">${rows}</tbody>
   </table></div>`;
 }
@@ -626,10 +655,8 @@ function applyARF(){
   });
 }
 
-function renderAPTab(){
-  const pend=_apData.filter(r=>r.estado==='Pendiente');
-  const totalPend=pend.reduce((s,r)=>s+(+r.pendiente||0),0);
-  const rows=_apData.map(r=>{
+function _apRows(data){
+  return data.map(r=>{
     const est=isVencido(r.fecha_vto,r.estado)?'Vencido':r.estado;
     return `<tr data-q="${(r.proveedor||'').toLowerCase()} ${(r.nro_factura||'').toLowerCase()} ${(r.categoria||'').toLowerCase()}"
       data-proveedor="${r.proveedor||''}" data-categoria="${r.categoria||''}" data-estado="${est}" data-vto="${r.fecha_vto||''}">
@@ -641,6 +668,21 @@ function renderAPTab(){
       <td>${statusBadge(est)}</td>
       <td><button class="btn btn-danger" onclick="deleteAP('${r.id}')">✕</button></td>
     </tr>`;}).join('');
+}
+function _apThead(){
+  const s=_apSort,f='sortAP';
+  return `${_th('#','id',s,f)}${_th('Proveedor','proveedor',s,f)}${_th('Factura','nro_factura',s,f)}${_th('Categoría','categoria',s,f)}${_th('F.Factura','fecha_factura',s,f)}${_th('F.Vto','fecha_vto',s,f)}${_th('Base Imp.','base_imponible',s,f,'td-num')}${_th('IVA','iva',s,f,'td-num')}${_th('Aranceles','aranceles',s,f,'td-num')}${_th('Total','total',s,f,'td-num')}${_th('Pendiente','pendiente',s,f,'td-num')}<th>Estado</th><th></th>`;
+}
+function sortAP(col){
+  if(_apSort.col===col) _apSort.dir*=-1; else {_apSort.col=col;_apSort.dir=1;}
+  document.getElementById('thead-ap').innerHTML=_apThead();
+  document.getElementById('tbody-ap').innerHTML=_apRows(_sortData(_apData,_apSort.col,_apSort.dir));
+  applyAPF();
+}
+function renderAPTab(){
+  const pend=_apData.filter(r=>r.estado==='Pendiente');
+  const totalPend=pend.reduce((s,r)=>s+(+r.pendiente||0),0);
+  const rows=_apRows(_sortData(_apData,_apSort.col,_apSort.dir));
   const proveedores=[...new Set(_apData.map(r=>r.proveedor).filter(Boolean))].sort();
   const cats=[...new Set(_apData.map(r=>r.categoria).filter(Boolean))].sort();
   const estados=['Pendiente','Pagado','Vencido','Cancelado'];
@@ -669,7 +711,7 @@ function renderAPTab(){
     </div>
   </div>
   <div class="tbl-wrap"><table id="tbl-ap">
-    <thead><tr><th>#</th><th>Proveedor</th><th>Factura</th><th>Categoría</th><th>F.Factura</th><th>F.Vto</th><th class="td-num">Base Imp.</th><th class="td-num">IVA</th><th class="td-num">Aranceles</th><th class="td-num">Total</th><th class="td-num">Pendiente</th><th>Estado</th><th></th></tr></thead>
+    <thead><tr id="thead-ap">${_apThead()}</tr></thead>
     <tbody id="tbody-ap">${rows}</tbody>
   </table></div>`;
 }
@@ -685,10 +727,8 @@ function applyAPF(){
     r.style.display=show?'':'none';
   });
 }
-function renderConfTab(){
-  const pend=_confData.filter(r=>r.estado==='Pendiente');
-  const total=pend.reduce((s,r)=>s+(+r.pendiente||0),0);
-  const rows=_confData.map(r=>{
+function _cfRows(data){
+  return data.map(r=>{
     const venc=isVencido(r.fecha_vto,r.estado);
     const est=venc?'Vencido':r.estado;
     return `<tr data-q="${(r.proveedor||'').toLowerCase()} ${(r.nro_factura||'').toLowerCase()}"
@@ -699,6 +739,21 @@ function renderConfTab(){
     <td>${statusBadge(est)}</td>
     <td><button class="btn btn-danger" onclick="deleteConf('${r.id}')">✕</button></td>
   </tr>`;}).join('');
+}
+function _cfThead(){
+  const s=_cfSort,f='sortCF';
+  return `${_th('#','id',s,f)}${_th('Proveedor','proveedor',s,f)}${_th('Factura','nro_factura',s,f)}${_th('F.Pago','fecha_pago',s,f)}${_th('Plazo días','plazo_dias',s,f)}${_th('F.Vto','fecha_vto',s,f)}${_th('Importe','importe',s,f,'td-num')}${_th('Pendiente','pendiente',s,f,'td-num')}<th>Estado</th><th></th>`;
+}
+function sortCF(col){
+  if(_cfSort.col===col) _cfSort.dir*=-1; else {_cfSort.col=col;_cfSort.dir=1;}
+  document.getElementById('thead-cf').innerHTML=_cfThead();
+  document.getElementById('tbody-cf').innerHTML=_cfRows(_sortData(_confData,_cfSort.col,_cfSort.dir));
+  applyCFF();
+}
+function renderConfTab(){
+  const pend=_confData.filter(r=>r.estado==='Pendiente');
+  const total=pend.reduce((s,r)=>s+(+r.pendiente||0),0);
+  const rows=_cfRows(_sortData(_confData,_cfSort.col,_cfSort.dir));
   const provs=[...new Set(_confData.map(r=>r.proveedor).filter(Boolean))].sort();
   return `<div class="kpi-row" style="grid-template-columns:repeat(2,auto);justify-content:start">
     <div class="kpi-card"><div class="kpi-label">Total pendiente</div><div class="kpi-value">${fmt(total)}</div></div>
@@ -722,7 +777,7 @@ function renderConfTab(){
     </div>
   </div>
   <div class="tbl-wrap"><table id="tbl-cf">
-    <thead><tr><th>#</th><th>Proveedor</th><th>Factura</th><th>F.Pago</th><th>Plazo días</th><th>F.Vto</th><th class="td-num">Importe</th><th class="td-num">Pendiente</th><th>Estado</th><th></th></tr></thead>
+    <thead><tr id="thead-cf">${_cfThead()}</tr></thead>
     <tbody id="tbody-cf">${rows}</tbody>
   </table></div>`;
 }
