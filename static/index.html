@@ -341,7 +341,7 @@ function downloadXLS(data, filename) {
 // ── API ───────────────────────────────────────────────────────────────────────
 // ── API CACHE (precarga en segundo plano, invalida en escrituras) ─────────────
 const _apiCache = {};
-const _PREFETCH = ['/api/dashboard','/api/ar','/api/ap','/api/conf','/api/bank','/api/iva','/api/iva-ajustes','/api/proj','/api/flows','/api/escenarios'];
+const _PREFETCH = ['/api/dashboard','/api/ar','/api/ap','/api/conf','/api/bank','/api/iva','/api/iva-ajustes','/api/proj','/api/flows','/api/escenarios','/api/config'];
 function prefetchAll(){
   _PREFETCH.forEach(url=>{
     fetch(url,{cache:'no-store'}).then(r=>r.ok?r.json():null).then(d=>{ if(d) _apiCache[url]=d; }).catch(()=>{});
@@ -387,13 +387,24 @@ function closeModal(e){ if(e&&e.target!==document.getElementById('modal-overlay'
 
 // ── ROUTER ────────────────────────────────────────────────────────────────────
 let currentChart = null;
+let _extraCharts = [];
 const pages = {};
 function navigate(page){
   document.querySelectorAll('.nav-link').forEach(a=>a.classList.toggle('active',a.dataset.page===page));
   document.getElementById('page-content').innerHTML='<div class="loader"><div class="spinner"></div> Cargando...</div>';
   if(currentChart){currentChart.destroy();currentChart=null;}
+  _extraCharts.forEach(c=>{try{c.destroy();}catch(e){}});_extraCharts=[];
   if(pages[page]) pages[page]();
   else document.getElementById('page-content').innerHTML='<div class="empty">Página no encontrada</div>';
+}
+
+// ── GLOBAL HELPERS ────────────────────────────────────────────────────────────
+function _weekOf(isoDate){
+  if(!isoDate) return '';
+  const d=new Date(isoDate+'T00:00:00');
+  const day=d.getDay(); const diff=day===0?-6:1-day;
+  d.setDate(d.getDate()+diff);
+  return d.toISOString().slice(0,10);
 }
 window.addEventListener('hashchange',()=>navigate(location.hash.slice(1)||'dashboard'));
 window.addEventListener('load',()=>{
@@ -421,11 +432,64 @@ async function loadSidebar(){
 
 // ── DASHBOARD ─────────────────────────────────────────────────────────────────
 pages.dashboard=async()=>{
-  const [d, ivaRes]=await Promise.all([api.get('/api/dashboard'), api.get('/api/iva')]);
+  const [d, ivaRes, confRes, cfgRes]=await Promise.all([
+    api.get('/api/dashboard'), api.get('/api/iva'), api.get('/api/conf'), api.get('/api/config')
+  ]);
   const fc=d.forecast||[];
   const ivaData=ivaRes.data||[];
+  const confData=confRes.data||[];
+  const confLimit=+(cfgRes.confirming_limit||150000);
+  const bankTotal=d.bank_total||0;
   const today=new Date().toLocaleDateString('es-ES',{day:'2-digit',month:'long',year:'numeric'});
 
+  // ── Posición confirming actual ────────────────────────────────────────────
+  const confEnUso=confData.filter(r=>r.estado==='Pendiente').reduce((s,r)=>s+(+r.importe||0),0);
+  const confDisp=Math.max(0,confLimit-confEnUso);
+
+  // ── Mapeo IVA a pagar por semana (vto_hacienda) ───────────────────────────
+  const ivaByWeek={};
+  ivaData.filter(x=>x.cuota>0).forEach(x=>{
+    const iso=_dateToISO(x.vto_hacienda); if(!iso) return;
+    const wk=_weekOf(iso);
+    ivaByWeek[wk]=(ivaByWeek[wk]||0)+x.cuota;
+  });
+
+  // ── Simulación semanal (cascada confirming → caja → socios) ───────────────
+  let cash=bankTotal, enUso=confEnUso;
+  const simData=fc.map(w=>{
+    const confDispIni=Math.round(confLimit-enUso);
+    const cashIni=Math.round(cash);
+    // AR cobros → caja
+    const arAmt=w.ingresos||0;
+    cash+=arAmt;
+    // Vencimientos confirming → caja paga al banco, confirming queda libre
+    const confVenc=w.confirming||0;
+    enUso=Math.max(0,enUso-confVenc);
+    cash-=confVenc;
+    // AP → confirming primero, luego caja
+    const apAmt=w.pagos||0;
+    const sp1=Math.max(0,confLimit-enUso);
+    const apConf=Math.min(apAmt,sp1); enUso+=apConf; cash-=(apAmt-apConf);
+    // IVA → confirming primero, luego caja
+    const ivaAmt=ivaByWeek[w.semana]||0;
+    const sp2=Math.max(0,confLimit-enUso);
+    const ivaConf=Math.min(ivaAmt,sp2); enUso+=ivaConf; cash-=(ivaAmt-ivaConf);
+    // Si caja negativa → socios aportan
+    const socios=Math.max(0,-cash); cash=Math.max(0,cash);
+    return{
+      label:w.label,
+      confDispIni, confVencimientos:Math.round(confVenc),
+      confDisposiciones:Math.round(apConf+ivaConf),
+      confSaldoFinal:Math.round(confLimit-enUso),
+      cashIni, cajaAR:Math.round(arAmt),
+      cajaConfVenc:Math.round(confVenc),
+      cajaDisp:Math.round((apAmt-apConf)+(ivaAmt-ivaConf)),
+      cajaSocios:Math.round(socios),
+      cajaSaldoFinal:Math.round(cash),
+    };
+  });
+
+  // ── HTML ─────────────────────────────────────────────────────────────────
   const alertSection=`
     <div class="alert-section-label">Alertas que requieren acción</div>
     <div class="alert-row">
@@ -451,124 +515,176 @@ pages.dashboard=async()=>{
       <h1 class="page-title">Dashboard</h1>
       <div class="page-badge">📅 ${today}</div>
     </div>
-    <div class="card hero-card">
-      <div class="hero-label">Posición neta actual</div>
-      <div class="hero-row">
-        <div class="hero-amount">${fmt(d.bank_total)}</div>
+
+    <div class="kpi-row" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:16px">
+      <div class="card" style="padding:18px 20px;text-align:center">
+        <div style="font-size:11px;color:var(--gray);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">💰 Caja disponible</div>
+        <div style="font-size:26px;font-weight:700;color:${bankTotal<0?'var(--red)':'var(--green)'};">${fmt(bankTotal)}</div>
+        <div style="font-size:11px;color:var(--gray);margin-top:4px">Saldo en bancos hoy</div>
+      </div>
+      <div class="card" style="padding:18px 20px;text-align:center">
+        <div style="font-size:11px;color:var(--gray);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">📋 Confirming disponible</div>
+        <div style="font-size:26px;font-weight:700;color:var(--blue);">${fmt(confDisp)}</div>
+        <div style="font-size:11px;color:var(--gray);margin-top:4px">${fmt(confEnUso)} dispuesto · límite ${fmt(confLimit)}</div>
+      </div>
+      <div class="card" style="padding:18px 20px;text-align:center;border-top:3px solid var(--blue)">
+        <div style="font-size:11px;color:var(--gray);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">⬡ Disponible total</div>
+        <div style="font-size:26px;font-weight:700;color:${(bankTotal+confDisp)<0?'var(--red)':'var(--blue)'};">${fmt(bankTotal+confDisp)}</div>
+        <div style="font-size:11px;color:var(--gray);margin-top:4px">Caja + confirming</div>
       </div>
     </div>
+
     ${alertSection}
-    <div class="card chart-card" style="margin-bottom:16px">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-        <div class="section-title" style="margin-bottom:0">Neto semanal (entradas – salidas)</div>
-        <div style="display:flex;gap:16px;font-size:11px;color:var(--gray)">
-          <span>🟩 Semana positiva &nbsp;🟥 Semana negativa</span>
-          <span style="color:#2563eb;font-weight:600">— Acumulado (eje dcha.)</span>
+
+    <div class="card" style="padding:16px 20px;margin-bottom:16px;border-left:3px solid var(--blue)">
+      <div class="section-title" style="margin-bottom:10px">Flujo de caja — cómo se atienden los pagos</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;font-size:12px;color:#374151;line-height:1.75">
+        <div>
+          <div style="font-weight:600;color:var(--blue);margin-bottom:4px">① Pagos AP + IVA a Hacienda</div>
+          <div>Primero con el <strong>confirming disponible</strong></div>
+          <div>Si confirming insuficiente → <strong>Caja</strong></div>
+          <div>Si caja insuficiente → <strong>Aportación socios</strong></div>
+        </div>
+        <div>
+          <div style="font-weight:600;color:var(--amber);margin-bottom:4px">② Vencimientos del confirming</div>
+          <div>Se pagan <em>exclusivamente</em> con <strong>Caja</strong></div>
+          <div>Si caja insuficiente → <strong>Aportación socios</strong></div>
+          <div style="margin-top:4px;font-size:11px;color:var(--gray)">Al pagar, el límite confirming queda liberado</div>
         </div>
       </div>
-      <div style="height:220px"><canvas id="chart-neto"></canvas></div>
     </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
       <div class="card chart-card">
-        <div class="section-title">AR — próximos cobros por semana</div>
-        <div class="chart-wrap"><canvas id="chart-cobros"></canvas></div>
+        <div class="section-title">Confirming disponible semanal</div>
+        <div style="font-size:11px;color:var(--gray);margin-bottom:6px">🟩 Libera (vencimientos) · 🟥 Dispone (AP+IVA) · <span style="color:#2563eb">— Disponible</span></div>
+        <div style="height:220px"><canvas id="chart-conf-disp"></canvas></div>
       </div>
       <div class="card chart-card">
-        <div class="section-title">AP — próximos pagos por semana</div>
-        <div class="chart-wrap"><canvas id="chart-pagos"></canvas></div>
+        <div class="section-title">Caja disponible semanal</div>
+        <div style="font-size:11px;color:var(--gray);margin-bottom:6px">🟩 Cobros AR · 🟧 Venc.conf · 🟥 Pagos caja · <span style="color:#0ea5e9">— Caja</span></div>
+        <div style="height:220px"><canvas id="chart-caja-disp"></canvas></div>
       </div>
-      <div class="card chart-card">
-        <div class="section-title">Confirming — vencimientos por semana</div>
-        <div class="chart-wrap"><canvas id="chart-conf"></canvas></div>
-      </div>
-      <div class="card chart-card">
-        <div class="section-title">IVA — cuota mensual <span style="font-weight:400;color:var(--gray)">(rojo=A ingresar · verde=A devolver)</span></div>
-        <div class="chart-wrap"><canvas id="chart-iva-dash"></canvas></div>
-      </div>
+    </div>
+    <div class="card chart-card" style="margin-bottom:16px">
+      <div class="section-title">Disponibilidad total (caja + confirming)</div>
+      <div style="height:200px"><canvas id="chart-total-disp"></canvas></div>
     </div>`;
 
   document.getElementById('page-content').innerHTML=html;
 
-  // Chart: Neto semanal + Acumulado
-  const netoCtx=document.getElementById('chart-neto').getContext('2d');
-  if(currentChart) currentChart.destroy();
-  let acum=0;
-  const acumData=fc.map(w=>{acum+=w.neto;return acum;});
-  currentChart=new Chart(netoCtx,{
-    type:'bar',
-    data:{
-      labels:fc.map(w=>w.label),
-      datasets:[
-        {label:'Neto semanal',data:fc.map(w=>w.neto),
-          backgroundColor:fc.map(w=>w.neto>=0?'rgba(22,163,74,.75)':'rgba(220,38,38,.75)'),
-          borderRadius:4,borderSkipped:false,yAxisID:'y',order:2},
-        {label:'Acumulado',type:'line',data:acumData,
-          borderColor:'#2563eb',backgroundColor:'rgba(37,99,235,0.07)',fill:true,
-          borderWidth:2.5,pointRadius:0,yAxisID:'y2',order:1}
-      ]
+  // ── Opciones base de los gráficos ────────────────────────────────────────
+  const dualOpts=()=>({
+    responsive:true,maintainAspectRatio:false,
+    interaction:{mode:'index',intersect:false},
+    plugins:{
+      legend:{display:false},
+      tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(c.raw)}}
     },
-    options:{responsive:true,maintainAspectRatio:false,
-      interaction:{mode:'index',intersect:false},
-      plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(c.raw)}}},
-      scales:{
-        y:{position:'left',ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
-        y2:{position:'right',ticks:{callback:v=>fmt(v),font:{size:10}},grid:{drawOnChartArea:false}},
-        x:{grid:{display:false},ticks:{font:{size:10}}}
-      }}
+    scales:{
+      y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
+      y2:{position:'right',ticks:{callback:v=>fmt(v),font:{size:10}},grid:{drawOnChartArea:false}},
+      x:{grid:{display:false},ticks:{font:{size:10},maxTicksLimit:7}}
+    }
   });
 
-  const barOpts=(color)=>({responsive:true,maintainAspectRatio:false,
-    plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
-    scales:{y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},x:{grid:{display:false},ticks:{font:{size:10}}}}});
+  // ── Gráfico A: Confirming disponible ────────────────────────────────────
+  _extraCharts.push(new Chart(document.getElementById('chart-conf-disp').getContext('2d'),{
+    type:'bar',
+    data:{
+      labels:simData.map(w=>w.label),
+      datasets:[
+        {label:'Libera (vencimientos)',data:simData.map(w=>w.confVencimientos),backgroundColor:'rgba(22,163,74,.7)',borderRadius:3,order:2},
+        {label:'Dispone (AP+IVA)',data:simData.map(w=>-w.confDisposiciones),backgroundColor:'rgba(220,38,38,.7)',borderRadius:3,order:2},
+        {label:'Disponible confirming',type:'line',data:simData.map(w=>w.confSaldoFinal),
+          borderColor:'#2563eb',backgroundColor:'transparent',borderWidth:2.5,pointRadius:0,yAxisID:'y2',order:1}
+      ]
+    },
+    options:dualOpts()
+  }));
 
-  new Chart(document.getElementById('chart-cobros').getContext('2d'),
-    {type:'bar',data:{labels:fc.map(w=>w.label),datasets:[{label:'Cobros',data:fc.map(w=>w.ingresos),backgroundColor:'rgba(22,163,74,.7)',borderRadius:3}]},options:barOpts()});
+  // ── Gráfico B: Caja disponible ────────────────────────────────────────
+  _extraCharts.push(new Chart(document.getElementById('chart-caja-disp').getContext('2d'),{
+    type:'bar',
+    data:{
+      labels:simData.map(w=>w.label),
+      datasets:[
+        {label:'Cobros AR',data:simData.map(w=>w.cajaAR),backgroundColor:'rgba(22,163,74,.7)',borderRadius:3,order:2},
+        {label:'Venc. confirming',data:simData.map(w=>-w.cajaConfVenc),backgroundColor:'rgba(217,119,6,.7)',borderRadius:3,order:2},
+        {label:'Pagos caja',data:simData.map(w=>-w.cajaDisp),backgroundColor:'rgba(220,38,38,.7)',borderRadius:3,order:2},
+        {label:'Socios',data:simData.map(w=>-w.cajaSocios),backgroundColor:'rgba(139,92,246,.7)',borderRadius:3,order:2},
+        {label:'Caja disponible',type:'line',data:simData.map(w=>w.cajaSaldoFinal),
+          borderColor:'#0ea5e9',backgroundColor:'transparent',borderWidth:2.5,pointRadius:0,yAxisID:'y2',order:1}
+      ]
+    },
+    options:dualOpts()
+  }));
 
-  new Chart(document.getElementById('chart-pagos').getContext('2d'),
-    {type:'bar',data:{labels:fc.map(w=>w.label),datasets:[{label:'Pagos',data:fc.map(w=>w.pagos),backgroundColor:'rgba(220,38,38,.7)',borderRadius:3}]},options:barOpts()});
-
-  new Chart(document.getElementById('chart-conf').getContext('2d'),
-    {type:'bar',data:{labels:fc.map(w=>w.label),datasets:[{label:'Confirming',data:fc.map(w=>w.confirming),backgroundColor:'rgba(217,119,6,.7)',borderRadius:3}]},options:barOpts()});
-
-  if(ivaData.length){
-    // Mapear cuota IVA mensual a la última semana de cada mes (misma escala semanal)
-    const _ivaLastWeek = w => {
-      const [y,m,d]=w.semana.split('-').map(Number);
-      const next=new Date(y,m-1,d+7);
-      const curM=`${y}-${String(m).padStart(2,'0')}`;
-      const nextM=`${next.getFullYear()}-${String(next.getMonth()+1).padStart(2,'0')}`;
-      return curM!==nextM ? (ivaData.find(x=>x.mes===curM)||null) : null;
-    };
-    const ivaByWeek=fc.map(w=>{const m=_ivaLastWeek(w);return m?m.cuota:null;});
-    new Chart(document.getElementById('chart-iva-dash').getContext('2d'),{type:'bar',
-      data:{labels:fc.map(w=>w.label),datasets:[
-        {label:'Cuota IVA',
-          data:ivaByWeek,
-          backgroundColor:ivaByWeek.map(v=>v==null?'transparent':v>0?'rgba(220,38,38,.65)':'rgba(22,163,74,.65)'),
-          borderRadius:3},
-      ]},
-      options:{responsive:true,maintainAspectRatio:false,
-        plugins:{legend:{display:false},
-          tooltip:{callbacks:{label:c=>c.raw==null?null:c.raw>0?'A ingresar: '+fmt(c.raw):'A devolver: '+fmt(Math.abs(c.raw))}}},
-        scales:{y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},x:{grid:{display:false},ticks:{font:{size:10}}}}}});
-  }
+  // ── Gráfico C: Total agregado ─────────────────────────────────────────
+  _extraCharts.push(new Chart(document.getElementById('chart-total-disp').getContext('2d'),{
+    type:'line',
+    data:{
+      labels:simData.map(w=>w.label),
+      datasets:[
+        {label:'Confirming disponible',data:simData.map(w=>w.confSaldoFinal),
+          borderColor:'#2563eb',backgroundColor:'rgba(37,99,235,0.08)',fill:true,borderWidth:2,pointRadius:0},
+        {label:'Caja',data:simData.map(w=>w.cajaSaldoFinal),
+          borderColor:'#16a34a',backgroundColor:'rgba(22,163,74,0.08)',fill:true,borderWidth:2,pointRadius:0},
+        {label:'Total disponible',data:simData.map(w=>w.confSaldoFinal+w.cajaSaldoFinal),
+          borderColor:'#0ea5e9',backgroundColor:'rgba(14,165,233,0.12)',fill:true,borderWidth:3,pointRadius:2,
+          pointBackgroundColor:'#0ea5e9'}
+      ]
+    },
+    options:{
+      responsive:true,maintainAspectRatio:false,
+      interaction:{mode:'index',intersect:false},
+      plugins:{
+        legend:{position:'bottom',labels:{font:{size:10},padding:10,boxWidth:12}},
+        tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(c.raw)}}
+      },
+      scales:{
+        y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
+        x:{grid:{display:false},ticks:{font:{size:10},maxTicksLimit:7}}
+      }
+    }
+  }));
 };
 
 // ── TESORERÍA ──────────────────────────────────────────────────────────────────
 let _arData=[],_apData=[],_confData=[],_arMeta={},_apMeta={};
+let _dashFC=[];
 pages.tesoreria=async()=>{
-  const [arRes,apRes,confRes]=await Promise.all([api.get('/api/ar'),api.get('/api/ap'),api.get('/api/conf')]);
+  const [arRes,apRes,confRes,dashRes]=await Promise.all([
+    api.get('/api/ar'),api.get('/api/ap'),api.get('/api/conf'),api.get('/api/dashboard')
+  ]);
   _arData=arRes.data; _arMeta=arRes.meta;
   _apData=apRes.data; _apMeta=apRes.meta;
   _confData=confRes.data;
+  _dashFC=dashRes.forecast||[];
   renderTesoreria();
 };
 function renderTesoreria(){
   // Reset sort + tab state al reentrar
   _arSort={col:'',dir:1}; _apSort={col:'',dir:1}; _cfSort={col:'',dir:1};
   _tabRendered.ar=true; _tabRendered.ap=false; _tabRendered.conf=false;
+  const charts=_dashFC.length?`
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:18px">
+      <div class="card chart-card" style="padding:14px 16px">
+        <div class="section-title" style="font-size:12px;margin-bottom:6px">Cobros AR pendientes</div>
+        <div style="height:150px"><canvas id="chart-tes-ar"></canvas></div>
+      </div>
+      <div class="card chart-card" style="padding:14px 16px">
+        <div class="section-title" style="font-size:12px;margin-bottom:6px">Pagos AP pendientes</div>
+        <div style="height:150px"><canvas id="chart-tes-ap"></canvas></div>
+      </div>
+      <div class="card chart-card" style="padding:14px 16px">
+        <div class="section-title" style="font-size:12px;margin-bottom:6px">Confirming: aperturas vs vencimientos</div>
+        <div style="height:150px"><canvas id="chart-tes-conf"></canvas></div>
+      </div>
+    </div>`:'';
   const html=`
     <div class="page-top"><h1 class="page-title">Tesorería</h1></div>
+    ${charts}
     <div class="tabs">
       <button class="tab-btn active" onclick="switchTab('ar',this)">Cobros (AR)</button>
       <button class="tab-btn" onclick="switchTab('ap',this)">Pagos (AP)</button>
@@ -579,6 +695,57 @@ function renderTesoreria(){
     <div id="tab-conf" class="tab-pane"></div>`;
   document.getElementById('page-content').innerHTML=html;
   document.getElementById('tab-ar').innerHTML=renderARTab();
+  if(_dashFC.length) _initTesCharts();
+}
+function _initTesCharts(){
+  const fc=_dashFC;
+  const tinyOpts=()=>({responsive:true,maintainAspectRatio:false,
+    plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(Math.abs(c.raw))}}},
+    scales:{
+      y:{ticks:{callback:v=>fmt(Math.abs(v)),font:{size:9}},grid:{color:'#f3f4f6'}},
+      x:{grid:{display:false},ticks:{font:{size:9},maxTicksLimit:6}}
+    }
+  });
+  _extraCharts.push(new Chart(document.getElementById('chart-tes-ar').getContext('2d'),{
+    type:'bar',
+    data:{labels:fc.map(w=>w.label),datasets:[{label:'Cobros',data:fc.map(w=>w.ingresos),backgroundColor:'rgba(22,163,74,.7)',borderRadius:3}]},
+    options:tinyOpts()
+  }));
+  _extraCharts.push(new Chart(document.getElementById('chart-tes-ap').getContext('2d'),{
+    type:'bar',
+    data:{labels:fc.map(w=>w.label),datasets:[{label:'Pagos',data:fc.map(w=>w.pagos),backgroundColor:'rgba(220,38,38,.7)',borderRadius:3}]},
+    options:tinyOpts()
+  }));
+  // Confirming: nuevas aperturas (by fecha_pago) vs vencimientos (by fecha_vto)
+  const confNuevas=fc.map(w=>{
+    const wEnd=new Date(w.semana+'T00:00:00'); wEnd.setDate(wEnd.getDate()+6);
+    const wEndISO=wEnd.toISOString().slice(0,10);
+    return _confData.filter(r=>r.estado!=='Cobrado').reduce((s,r)=>{
+      const f=_dateToISO(r.fecha_pago);
+      return (f&&f>=w.semana&&f<=wEndISO)?s+(+r.importe||0):s;
+    },0);
+  });
+  _extraCharts.push(new Chart(document.getElementById('chart-tes-conf').getContext('2d'),{
+    type:'bar',
+    data:{
+      labels:fc.map(w=>w.label),
+      datasets:[
+        {label:'Aperturas',data:confNuevas,backgroundColor:'rgba(22,163,74,.7)',borderRadius:3},
+        {label:'Vencimientos',data:fc.map(w=>-w.confirming),backgroundColor:'rgba(217,119,6,.7)',borderRadius:3}
+      ]
+    },
+    options:{responsive:true,maintainAspectRatio:false,
+      interaction:{mode:'index',intersect:false},
+      plugins:{
+        legend:{position:'bottom',labels:{font:{size:9},padding:4,boxWidth:8}},
+        tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(Math.abs(c.raw))}}
+      },
+      scales:{
+        y:{ticks:{callback:v=>fmt(Math.abs(v)),font:{size:9}},grid:{color:'#f3f4f6'}},
+        x:{grid:{display:false},ticks:{font:{size:9},maxTicksLimit:6}}
+      }
+    }
+  }));
 }
 const _tabRendered={ar:true,ap:false,conf:false};
 function switchTab(id,btn){
