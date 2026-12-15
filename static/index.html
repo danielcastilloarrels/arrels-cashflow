@@ -901,7 +901,7 @@ pages.financiacion=async()=>{
   const bankTotal=dash.bank_total||0;
 
   const pendTotal=conf.filter(r=>r.estado==='Pendiente').reduce((s,r)=>s+(+r.pendiente||0),0);
-  const importeTotal=conf.reduce((s,r)=>s+(+r.importe||0),0);
+  const importeTotal=conf.filter(r=>r.estado==='Pendiente').reduce((s,r)=>s+(+r.importe||0),0);
   const utilPct=importeTotal>0?Math.round(pendTotal/importeTotal*100):0;
 
   // Vencimientos de confirming agrupados por semana del forecast
