@@ -1342,9 +1342,9 @@ function renderIva(){
   const now=new Date();
   const curMonth=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
   const heroLabel=`${_MESES_ES_JS[now.getMonth()]} ${now.getFullYear()}`;
-  const heroVto=_ivaVtoJS(curMonth, heroCuota);
   const heroD=_ivaData.find(d=>d.mes===curMonth)||{iva_repercutido:0,iva_soportado:0,cuota:0};
   const heroCuota=heroD.cuota;
+  const heroVto=_ivaVtoJS(curMonth, heroCuota);
 
   // ── Tabla ordenable ───────────────────────────────────────────────────────
   const sorted=[..._ivaData].sort((a,b)=>{
