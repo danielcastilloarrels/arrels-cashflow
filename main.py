@@ -40,7 +40,10 @@ app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
 @app.get("/")
 async def index():
-    return FileResponse(str(static_dir / "index.html"))
+    return FileResponse(
+        str(static_dir / "index.html"),
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate", "Pragma": "no-cache"},
+    )
 
 # ── HELPERS ───────────────────────────────────────────────────────────────────
 def df_to_records(df: pd.DataFrame) -> list[dict]:
