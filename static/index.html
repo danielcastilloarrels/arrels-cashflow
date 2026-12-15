@@ -513,14 +513,22 @@ pages.dashboard=async()=>{
     {type:'bar',data:{labels:fc.map(w=>w.label),datasets:[{label:'Confirming',data:fc.map(w=>w.confirming),backgroundColor:'rgba(217,119,6,.7)',borderRadius:3}]},options:barOpts()});
 
   if(ivaData.length){
+    // Mapear IVA mensual a la última semana de cada mes (misma escala semanal)
+    const _ivaLastWeek = w => {
+      const [y,m,d]=w.semana.split('-').map(Number);
+      const next=new Date(y,m-1,d+7);
+      const curM=`${y}-${String(m).padStart(2,'0')}`;
+      const nextM=`${next.getFullYear()}-${String(next.getMonth()+1).padStart(2,'0')}`;
+      return curM!==nextM ? (ivaData.find(x=>x.mes===curM)||null) : null;
+    };
     new Chart(document.getElementById('chart-iva-dash').getContext('2d'),{type:'bar',
-      data:{labels:ivaData.map(d=>d.mes),datasets:[
-        {label:'IVA soportado (a recuperar)',data:ivaData.map(d=>d.iva_pagos),backgroundColor:'rgba(22,163,74,.6)',borderRadius:3,stack:'s'},
-        {label:'IVA repercutido (a pagar)',data:ivaData.map(d=>-d.iva_cobros),backgroundColor:'rgba(220,38,38,.6)',borderRadius:3,stack:'s'},
+      data:{labels:fc.map(w=>w.label),datasets:[
+        {label:'IVA soportado (a recuperar)',data:fc.map(w=>{const m=_ivaLastWeek(w);return m?m.iva_pagos:0;}),backgroundColor:'rgba(22,163,74,.6)',borderRadius:3,stack:'s'},
+        {label:'IVA repercutido (a pagar)',data:fc.map(w=>{const m=_ivaLastWeek(w);return m?-m.iva_cobros:0;}),backgroundColor:'rgba(220,38,38,.6)',borderRadius:3,stack:'s'},
       ]},
       options:{responsive:true,maintainAspectRatio:false,
         plugins:{legend:{position:'bottom',labels:{boxWidth:10,font:{size:10}}},
-          tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(Math.abs(c.raw))}}},
+          tooltip:{callbacks:{label:c=>c.raw!==0?c.dataset.label+': '+fmt(Math.abs(c.raw)):null}}},
         scales:{y:{ticks:{callback:v=>fmt(Math.abs(v)),font:{size:10}},grid:{color:'#f3f4f6'}},x:{grid:{display:false},ticks:{font:{size:10}}}}}});
   }
 };
