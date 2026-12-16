@@ -446,9 +446,9 @@ pages.dashboard=async()=>{
   const confEnUso=confData.filter(r=>r.estado==='Pendiente').reduce((s,r)=>s+(+r.importe||0),0);
   const confDisp=Math.max(0,confLimit-confEnUso);
 
-  // ── Mapeo IVA a pagar por semana (vto_hacienda) ───────────────────────────
+  // ── Mapeo IVA por semana (vto_hacienda): positivo=pago, negativo=devolución
   const ivaByWeek={};
-  ivaData.filter(x=>x.cuota>0).forEach(x=>{
+  ivaData.filter(x=>x.cuota!==0&&x.cuota!=null).forEach(x=>{
     const iso=_dateToISO(x.vto_hacienda); if(!iso) return;
     const wk=_weekOf(iso);
     ivaByWeek[wk]=(ivaByWeek[wk]||0)+x.cuota;
@@ -1913,9 +1913,9 @@ function renderEscenarios(){
     }
   }
 
-  // ── IVA por semana ────────────────────────────────────────────────────────
+  // ── IVA por semana (positivo=pago, negativo=devolución) ──────────────────
   const ivaByWeek={};
-  _ivaData.filter(d=>d.cuota>0).forEach(d=>{
+  _ivaData.filter(d=>d.cuota!==0&&d.cuota!=null).forEach(d=>{
     const iso=_dateToISO(d.vto_hacienda); if(!iso) return;
     ivaByWeek[_weekOf(iso)]=(ivaByWeek[_weekOf(iso)]||0)+d.cuota;
   });
