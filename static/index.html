@@ -288,7 +288,7 @@ const fmtSign = n => {
   return (v>=0?'+':'-')+_numFmt(v,0);
 };
 // ── DATE HELPERS ─────────────────────────────────────────────────────────────
-// Convert any date string to YYYY-MM-DD (ISO). Handles DD/MM/YYYY, DD/MM/YY, YYYY-MM-DD.
+// Convert any date string to YYYY-MM-DD (ISO). Handles DD/MM/YYYY, DD/MM/YY, MM/DD/YYYY (Excel US), YYYY-MM-DD.
 function _dateToISO(s){
   if(!s) return '';
   s=String(s).trim();
@@ -296,7 +296,10 @@ function _dateToISO(s){
   const p=s.split('/');
   if(p.length===3){
     const yr=p[2].length===2?'20'+p[2]:p[2];
-    return `${yr}-${p[1].padStart(2,'0')}-${p[0].padStart(2,'0')}`;
+    let d=p[0], m=p[1];
+    // If the "month" position is > 12, the string is MM/DD/YYYY (Excel US locale) — swap
+    if(parseInt(m)>12){ const tmp=d; d=m; m=tmp; }
+    return `${yr}-${m.padStart(2,'0')}-${d.padStart(2,'0')}`;
   }
   return '';
 }
@@ -873,7 +876,117 @@ async function importARFromFile(input){
   }catch(err){ alert('Error al importar: '+err.message); }
 }
 
-// Convierte una fecha de Excel al formato YYYY-MM-DD (ISO) para comparar/calcular
+// ── AP PLANTILLA / IMPORT ─────────────────────────────────────────────────────
+function downloadAPTemplate(){
+  const templateRow = {
+    'Proveedor':'','Nº Factura':'','Categoría':'','% IVA':'21%',
+    'Fecha Factura (DD/MM/AA)':'','Días Vto':'60','Base Imponible (sin IVA)':0,
+    'Aranceles':0,'Autorización':'','Estado':'Pendiente','Notas':''
+  };
+  const ws = XLSX.utils.json_to_sheet([templateRow]);
+  ws['!cols']=[{wch:22},{wch:16},{wch:22},{wch:8},{wch:22},{wch:10},{wch:24},{wch:12},{wch:16},{wch:22},{wch:30}];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'APs');
+  XLSX.writeFile(wb, 'plantilla_pagos.xlsx');
+}
+
+async function importAPFromFile(input){
+  const file=input.files[0]; if(!file) return;
+  input.value='';
+  try{
+    const buf=await file.arrayBuffer();
+    const wb=XLSX.read(buf,{type:'array'});
+    const ws=wb.Sheets[wb.SheetNames[0]];
+    const rawRows=XLSX.utils.sheet_to_json(ws,{raw:false,defval:''});
+    if(!rawRows.length){ alert('El fichero está vacío.'); return; }
+
+    const rows=rawRows.map(r=>{
+      const proveedor  = String(r['Proveedor']||'').trim();
+      const nro        = String(r['Nº Factura']||'').trim();
+      const cat        = String(r['Categoría']||'Otros').trim();
+      const pctIvaStr  = String(r['% IVA']||'21%').replace('%','').trim();
+      const pctIva     = parseFloat(pctIvaStr)||21;
+      const fechaFact  = _dateToISO(String(r['Fecha Factura (DD/MM/AA)']||''));
+      const diasVto    = String(r['Días Vto']||'60').trim();
+      const base       = parseFloat(String(r['Base Imponible (sin IVA)']||'0').replace(',','.'))||0;
+      const aranceles  = parseFloat(String(r['Aranceles']||'0').replace(',','.'))||0;
+      const autorizacion = String(r['Autorización']||'').trim();
+      const estado     = String(r['Estado']||'Pendiente').trim();
+      const notas      = String(r['Notas']||'').trim();
+
+      const iva   = +(base*pctIva/100).toFixed(2);
+      const total = +(base+iva+aranceles).toFixed(2);
+      const fechaVto = fechaFact?_calcFechaVto(fechaFact, diasVto):'';
+      return{
+        proveedor, nro_factura:nro, categoria:cat, pct_iva:pctIva+'%',
+        fecha_factura:fechaFact?_dateFromISO(fechaFact):'',
+        dias_vto:diasVto, fecha_vto:fechaVto, fecha_pago_real:'',
+        base_imponible:base, iva, aranceles, total, pagado:0, pendiente:total,
+        autorizacion, estado, notas
+      };
+    }).filter(r=>r.proveedor);
+
+    if(!rows.length){ alert('No se encontraron filas con proveedor.'); return; }
+    if(!confirm(`Se importarán ${rows.length} facturas. ¿Continuar?`)) return;
+
+    const res=await api.post('/api/ap/import',{rows});
+    if(!res.ok) throw new Error(res.detail||'Error al importar');
+    _apData=res.data;
+    document.getElementById('tab-ap').innerHTML=renderAPTab();
+    alert(`✓ ${rows.length} facturas importadas correctamente.`);
+  }catch(err){ alert('Error al importar: '+err.message); }
+}
+
+// ── CONFIRMING PLANTILLA / IMPORT ─────────────────────────────────────────────
+function downloadConfTemplate(){
+  const templateRow = {
+    'Proveedor':'','Nº Factura':'','Fecha Pago (DD/MM/AA)':'','Plazo Días':'90',
+    'Importe':0,'Estado':'Pendiente','Notas':''
+  };
+  const ws = XLSX.utils.json_to_sheet([templateRow]);
+  ws['!cols']=[{wch:22},{wch:16},{wch:22},{wch:12},{wch:14},{wch:22},{wch:30}];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Confirming');
+  XLSX.writeFile(wb, 'plantilla_confirming.xlsx');
+}
+
+async function importConfFromFile(input){
+  const file=input.files[0]; if(!file) return;
+  input.value='';
+  try{
+    const buf=await file.arrayBuffer();
+    const wb=XLSX.read(buf,{type:'array'});
+    const ws=wb.Sheets[wb.SheetNames[0]];
+    const rawRows=XLSX.utils.sheet_to_json(ws,{raw:false,defval:''});
+    if(!rawRows.length){ alert('El fichero está vacío.'); return; }
+
+    const rows=rawRows.map(r=>{
+      const proveedor  = String(r['Proveedor']||'').trim();
+      const nro        = String(r['Nº Factura']||'').trim();
+      const fechaPago  = _dateToISO(String(r['Fecha Pago (DD/MM/AA)']||''));
+      const plazoDias  = String(r['Plazo Días']||'90').trim();
+      const importe    = parseFloat(String(r['Importe']||'0').replace(',','.'))||0;
+      const estado     = String(r['Estado']||'Pendiente').trim();
+      const notas      = String(r['Notas']||'').trim();
+      const fechaVto   = fechaPago?_calcFechaVto(fechaPago, plazoDias):'';
+      return{
+        proveedor, nro_factura:nro,
+        fecha_pago:fechaPago?_dateFromISO(fechaPago):'',
+        plazo_dias:plazoDias, fecha_vto:fechaVto,
+        importe, estado, pendiente:importe, notas
+      };
+    }).filter(r=>r.proveedor);
+
+    if(!rows.length){ alert('No se encontraron filas con proveedor.'); return; }
+    if(!confirm(`Se importarán ${rows.length} líneas de confirming. ¿Continuar?`)) return;
+
+    const res=await api.post('/api/conf/import',{rows});
+    if(!res.ok) throw new Error(res.detail||'Error al importar');
+    _confData=res.data;
+    _refreshConfTab();
+    alert(`✓ ${rows.length} líneas importadas correctamente.`);
+  }catch(err){ alert('Error al importar: '+err.message); }
+}
 
 function renderARTab(){
   const pend=_arData.filter(r=>['Pendiente','Parcialmente cobrado'].includes(r.estado));
@@ -983,6 +1096,9 @@ function renderAPTab(){
     </div>
     <div style="display:flex;gap:8px">
       <button class="btn btn-ghost" onclick="clearAPF()">✕ Limpiar</button>
+      <button class="btn btn-ghost" onclick="downloadAPTemplate()">📄 Plantilla</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('ap-import-file').click()">📥 Importar</button>
+      <input type="file" id="ap-import-file" accept=".xlsx,.xls" style="display:none" onchange="importAPFromFile(this)">
       <button class="btn btn-ghost" onclick="downloadXLS(_apData,'pagos')">⬇ XLS</button>
       <button class="btn btn-ghost" style="color:var(--red)" onclick="vaciarTabla('ap')">🗑 Vaciar todo</button>
       <button class="btn btn-primary" onclick="openAPForm()">+ Nueva factura</button>
@@ -1051,6 +1167,9 @@ function renderConfTab(){
     </div>
     <div style="display:flex;gap:8px">
       <button class="btn btn-ghost" onclick="clearCFF()">✕ Limpiar</button>
+      <button class="btn btn-ghost" onclick="downloadConfTemplate()">📄 Plantilla</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('conf-import-file').click()">📥 Importar</button>
+      <input type="file" id="conf-import-file" accept=".xlsx,.xls" style="display:none" onchange="importConfFromFile(this)">
       <button class="btn btn-ghost" onclick="downloadXLS(_confData,'confirming')">⬇ XLS</button>
       <button class="btn btn-ghost" style="color:var(--red)" onclick="vaciarTabla('conf')">🗑 Vaciar todo</button>
       <button class="btn btn-primary" onclick="openConfForm()">+ Nueva línea</button>

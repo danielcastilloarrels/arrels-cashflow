@@ -288,6 +288,28 @@ async def post_ap(request: Request):
     df = add_ap_row(body)
     return {"ok": True, "data": df_to_records(df)}
 
+@app.post("/api/ap/import")
+async def import_ap(request: Request):
+    try:
+        body = await request.json()
+        rows = body.get("rows", [])
+        df = load_ap()
+        next_id_val = int(_next_id(df)) if not df.empty else 1
+        new_rows = []
+        for r in rows:
+            r["id"] = str(next_id_val)
+            next_id_val += 1
+            new_rows.append({c: r.get(c, "") for c in AP_COLS})
+        if new_rows:
+            df = pd.concat([df, pd.DataFrame(new_rows)], ignore_index=True)
+            save_ap(df)
+        return {"ok": True, "data": df_to_records(df)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Import AP: %s", e)
+        raise HTTPException(500, detail=str(e))
+
 @app.delete("/api/ap/all")
 async def delete_ap_all():
     df = load_ap()
@@ -341,6 +363,28 @@ async def post_conf(request: Request):
     body = await request.json()
     df = add_conf_row(body)
     return {"ok": True, "data": df_to_records(df)}
+
+@app.post("/api/conf/import")
+async def import_conf(request: Request):
+    try:
+        body = await request.json()
+        rows = body.get("rows", [])
+        df = load_conf()
+        next_id_val = int(_next_id(df)) if not df.empty else 1
+        new_rows = []
+        for r in rows:
+            r["id"] = str(next_id_val)
+            next_id_val += 1
+            new_rows.append({c: r.get(c, "") for c in CONF_COLS})
+        if new_rows:
+            df = pd.concat([df, pd.DataFrame(new_rows)], ignore_index=True)
+            save_conf(df)
+        return {"ok": True, "data": df_to_records(df)}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Import Conf: %s", e)
+        raise HTTPException(500, detail=str(e))
 
 @app.delete("/api/conf/all")
 async def delete_conf_all():
