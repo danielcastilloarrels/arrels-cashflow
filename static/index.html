@@ -799,7 +799,7 @@ function _initTesCharts(){
     data:{labels:fc.map(w=>w.label),datasets:[{label:'Pagos',data:fc.map(w=>w.pagos),backgroundColor:'rgba(220,38,38,.7)',borderRadius:3}]},
     options:tinyOpts()
   }));
-  // Confirming: nuevas aperturas (by fecha_pago) vs vencimientos (by fecha_vto)
+  // Confirming: nuevas aperturas (by fecha_pago) vs vencimientos registrados + proyectados
   const confNuevas=fc.map(w=>{
     const wEnd=new Date(w.semana+'T00:00:00'); wEnd.setDate(wEnd.getDate()+6);
     const wEndISO=`${wEnd.getFullYear()}-${String(wEnd.getMonth()+1).padStart(2,'0')}-${String(wEnd.getDate()).padStart(2,'0')}`;
@@ -808,13 +808,27 @@ function _initTesCharts(){
       return (f&&f>=w.semana&&f<=wEndISO)?s+(+r.importe||0):s;
     },0);
   });
+  // Vencimientos proyectados: simulación de disposiciones futuras a 150 días
+  const projConfTes={};
+  if(fc.length){
+    const confPendTes=_confData.filter(r=>r.estado==='Pendiente');
+    let simEnUsoTes=confPendTes.reduce((s,r)=>s+(+r.importe||0),0);
+    fc.forEach(w=>{
+      const pv=projConfTes[w.semana]||0; simEnUsoTes=Math.max(0,simEnUsoTes-pv);
+      const cv=w.confirming||0; simEnUsoTes=Math.max(0,simEnUsoTes-cv);
+      const ap=w.pagos||0; const sp=Math.max(0,_cfgLimit-simEnUsoTes);
+      const apConf=Math.min(ap,sp); simEnUsoTes+=apConf;
+      if(apConf>0) _addProjMaturity(projConfTes,w.semana,apConf);
+    });
+  }
   _extraCharts.push(new Chart(document.getElementById('chart-tes-conf').getContext('2d'),{
     type:'bar',
     data:{
       labels:fc.map(w=>w.label),
       datasets:[
         {label:'Disposiciones (banco paga proveedor)',data:confNuevas,backgroundColor:'rgba(22,163,74,.7)',borderRadius:3},
-        {label:'Vencimientos (empresa paga banco)',data:fc.map(w=>w.confirming||0),backgroundColor:'rgba(217,119,6,.7)',borderRadius:3}
+        {label:'Venc. registrados',data:fc.map(w=>w.confirming||0),backgroundColor:'rgba(217,119,6,.8)',borderRadius:3},
+        {label:'Venc. proyectados (forecast)',data:fc.map(w=>projConfTes[w.semana]||0),backgroundColor:'rgba(217,119,6,.3)',borderRadius:3}
       ]
     },
     options:{responsive:true,maintainAspectRatio:false,
