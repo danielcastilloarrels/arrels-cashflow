@@ -477,7 +477,6 @@ async function loadSidebar(){
 }
 
 // ── DASHBOARD ─────────────────────────────────────────────────────────────────
-let _dashDesde=''; // filtro fecha inicio del forecast
 let _dashRawFc=[],_dashRawIva=[],_dashRawConf=[],_dashConfLimit=150000,_dashBankTotal=0,_dashRawAlerts=null;
 
 pages.dashboard=async()=>{
@@ -497,7 +496,7 @@ function _renderDashboard(){
   // Destruir gráficos previos antes de re-renderizar
   _extraCharts.forEach(c=>{try{c.destroy();}catch(e){}});_extraCharts=[];
 
-  const fc=_dashDesde?_dashRawFc.filter(w=>w.semana>=_dashDesde):_dashRawFc;
+  const fc=_dashRawFc;
   const ivaData=_dashRawIva;
   const confData=_dashRawConf;
   const confLimit=_dashConfLimit;
@@ -512,7 +511,8 @@ function _renderDashboard(){
   const ivaByWeek={};
   ivaData.filter(x=>x.cuota!==0&&x.cuota!=null).forEach(x=>{
     const iso=_dateToISO(x.vto_hacienda); if(!iso) return;
-    if(_dashDesde&&iso<_dashDesde) return; // respetar filtro fecha inicio
+    // Si la página IVA tiene filtro "Mostrar desde", excluir meses anteriores del forecast
+    if(_ivaDesde && x.mes < _ivaDesde) return;
     const wk=_weekOf(iso);
     ivaByWeek[wk]=(ivaByWeek[wk]||0)+x.cuota;
   });
@@ -583,15 +583,7 @@ function _renderDashboard(){
   const html=`
     <div class="page-top">
       <h1 class="page-title">Dashboard</h1>
-      <div style="display:flex;align-items:center;gap:12px">
-        <div style="display:flex;align-items:center;gap:6px">
-          <label style="font-size:12px;color:var(--gray)">Desde</label>
-          <input type="date" style="font-size:12px;padding:4px 8px;border:1px solid #e5e7eb;border-radius:6px;background:#fff"
-            value="${_dashDesde}" onchange="_dashDesde=this.value;_renderDashboard()">
-          ${_dashDesde?`<button class="btn btn-ghost" style="padding:3px 8px;font-size:11px" onclick="_dashDesde='';_renderDashboard()">✕ Todo</button>`:''}
-        </div>
-        <div class="page-badge">📅 ${today}</div>
-      </div>
+      <div class="page-badge">📅 ${today}</div>
     </div>
 
     <div class="kpi-row" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:16px">
