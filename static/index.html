@@ -443,6 +443,16 @@ function navigate(page){
 }
 
 // ── GLOBAL HELPERS ────────────────────────────────────────────────────────────
+// Convierte una fecha ISO al formato "Sxx - DD/MM" para ejes de gráficos
+function _weekLabel(isoDate){
+  if(!isoDate) return '';
+  const d=new Date(isoDate+'T00:00:00');
+  const dd=String(d.getDate()).padStart(2,'0'), mo=String(d.getMonth()+1).padStart(2,'0');
+  const t=new Date(d); t.setDate(t.getDate()+3-(t.getDay()+6)%7);
+  const y4=new Date(t.getFullYear(),0,4);
+  const wk=1+Math.round(((t-y4)/864e5-3+(y4.getDay()+6)%7)/7);
+  return `S${wk} - ${dd}/${mo}`;
+}
 // Programa un vencimiento de confirming 150 días después de la semana ISO dada
 function _addProjMaturity(map, weekISO, amount){
   if(!amount||amount<=0) return;
@@ -2418,7 +2428,7 @@ function renderEscenarios(){
     if(!el) return;
     const ctx=el.getContext('2d');
     const ch=new Chart(ctx,{type:'bar',
-      data:{labels:pf.map(r=>dateLabel(r.semana)),datasets:[
+      data:{labels:pf.map(r=>_weekLabel(r.semana)),datasets:[
         {label:'Ingresos',data:pf.map(r=>+r.ingresos||0),backgroundColor:'rgba(22,163,74,0.75)',borderRadius:2},
         {label:'Gastos',data:pf.map(r=>-(+r.gastos||0)),backgroundColor:'rgba(220,38,38,0.65)',borderRadius:2},
       ]},
