@@ -881,10 +881,11 @@ function downloadAPTemplate(){
   const templateRow = {
     'Proveedor':'','Nº Factura':'','Categoría':'','% IVA':'21%',
     'Fecha Factura (DD/MM/AA)':'','Días Vto':'60','Base Imponible (sin IVA)':0,
-    'Aranceles':0,'Autorización':'','Estado':'Pendiente','Notas':''
+    'Aranceles':0,'Retención IRPF (No aplica/7%/15%)':'No aplica',
+    'Autorización':'','Estado':'Pendiente','Notas':''
   };
   const ws = XLSX.utils.json_to_sheet([templateRow]);
-  ws['!cols']=[{wch:22},{wch:16},{wch:22},{wch:8},{wch:22},{wch:10},{wch:24},{wch:12},{wch:16},{wch:22},{wch:30}];
+  ws['!cols']=[{wch:22},{wch:16},{wch:22},{wch:8},{wch:22},{wch:10},{wch:24},{wch:12},{wch:28},{wch:16},{wch:22},{wch:30}];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'APs');
   XLSX.writeFile(wb, 'plantilla_pagos.xlsx');
@@ -910,18 +911,23 @@ async function importAPFromFile(input){
       const diasVto    = String(r['Días Vto']||'60').trim();
       const base       = parseFloat(String(r['Base Imponible (sin IVA)']||'0').replace(',','.'))||0;
       const aranceles  = parseFloat(String(r['Aranceles']||'0').replace(',','.'))||0;
+      const pctIrpfRaw = String(r['Retención IRPF (No aplica/7%/15%)']||'No aplica').trim();
+      const pctIrpf    = ['7%','15%'].includes(pctIrpfRaw)?pctIrpfRaw:'No aplica';
+      const pctIrpfNum = pctIrpf==='No aplica'?0:parseFloat(pctIrpf)||0;
       const autorizacion = String(r['Autorización']||'').trim();
       const estado     = String(r['Estado']||'Pendiente').trim();
       const notas      = String(r['Notas']||'').trim();
 
       const iva   = +(base*pctIva/100).toFixed(2);
       const total = +(base+iva+aranceles).toFixed(2);
+      const importe_retencion = +(base*pctIrpfNum/100).toFixed(2);
       const fechaVto = fechaFact?_calcFechaVto(fechaFact, diasVto):'';
       return{
         proveedor, nro_factura:nro, categoria:cat, pct_iva:pctIva+'%',
         fecha_factura:fechaFact?_dateFromISO(fechaFact):'',
         dias_vto:diasVto, fecha_vto:fechaVto, fecha_pago_real:'',
-        base_imponible:base, iva, aranceles, total, pagado:0, pendiente:total,
+        base_imponible:base, iva, aranceles, pct_irpf:pctIrpf, importe_retencion,
+        total, pagado:0, pendiente:total,
         autorizacion, estado, notas
       };
     }).filter(r=>r.proveedor);
@@ -1047,12 +1053,15 @@ function applyARF(){
 function _apRows(data){
   return data.map(r=>{
     const est=isVencido(r.fecha_vto,r.estado)?'Vencido':r.estado;
+    const irpf=r.pct_irpf&&r.pct_irpf!=='No aplica'?r.pct_irpf:'—';
+    const ret=+(r.importe_retencion||0);
     return `<tr data-q="${(r.proveedor||'').toLowerCase()} ${(r.nro_factura||'').toLowerCase()} ${(r.categoria||'').toLowerCase()}"
       data-proveedor="${r.proveedor||''}" data-categoria="${r.categoria||''}" data-estado="${est}" data-vto="${_dateToISO(r.fecha_vto)}">
       <td>${r.id}</td><td>${r.proveedor||'—'}</td><td>${r.nro_factura||'—'}</td>
       <td>${r.categoria||'—'}</td><td>${dateLabel(r.fecha_factura)}</td><td>${dateLabel(r.fecha_vto)}</td>
       <td class="td-num">${fmt(r.base_imponible)}</td><td class="td-num" style="white-space:nowrap">${fmt(r.iva)}</td>
       <td class="td-num">${+r.aranceles>0?fmt(r.aranceles):'—'}</td>
+      <td class="td-num">${irpf}</td><td class="td-num ${ret>0?'td-amt-neg':''}">${ret>0?fmt(ret):'—'}</td>
       <td class="td-num">${fmt(r.total)}</td><td class="td-num ${r.pendiente>0?'td-amt-neg':''}">${fmt(r.pendiente)}</td>
       <td>${statusBadge(est)}</td>
       <td style="white-space:nowrap"><button class="btn btn-ghost" style="padding:2px 6px;font-size:12px" onclick="editAP('${r.id}')">✎</button> <button class="btn btn-danger" onclick="deleteAP('${r.id}')">✕</button></td>
@@ -1060,7 +1069,7 @@ function _apRows(data){
 }
 function _apThead(){
   const s=_apSort,f='sortAP';
-  return `${_th('#','id',s,f)}${_th('Proveedor','proveedor',s,f)}${_th('Factura','nro_factura',s,f)}${_th('Categoría','categoria',s,f)}${_th('F.Factura','fecha_factura',s,f)}${_th('F.Vto','fecha_vto',s,f)}${_th('Base Imp.','base_imponible',s,f,'td-num')}${_th('IVA','iva',s,f,'td-num')}${_th('Aranceles','aranceles',s,f,'td-num')}${_th('Total','total',s,f,'td-num')}${_th('Pendiente','pendiente',s,f,'td-num')}<th>Estado</th><th></th>`;
+  return `${_th('#','id',s,f)}${_th('Proveedor','proveedor',s,f)}${_th('Factura','nro_factura',s,f)}${_th('Categoría','categoria',s,f)}${_th('F.Factura','fecha_factura',s,f)}${_th('F.Vto','fecha_vto',s,f)}${_th('Base Imp.','base_imponible',s,f,'td-num')}${_th('IVA','iva',s,f,'td-num')}${_th('Aranceles','aranceles',s,f,'td-num')}${_th('% IRPF','pct_irpf',s,f,'td-num')}${_th('Retención','importe_retencion',s,f,'td-num')}${_th('Total','total',s,f,'td-num')}${_th('Pendiente','pendiente',s,f,'td-num')}<th>Estado</th><th></th>`;
 }
 function sortAP(col){
   if(_apSort.col===col) _apSort.dir*=-1; else {_apSort.col=col;_apSort.dir=1;}
@@ -1296,11 +1305,12 @@ function editAP(id){
     <div class="form-group"><label class="form-label">Fecha vto</label><input class="form-input" type="date" name="fecha_vto" value="${_isoDate(r.fecha_vto)}"></div></div>
     <div class="form-row"><div class="form-group"><label class="form-label">Base imponible</label><input class="form-input" type="number" step="0.01" name="base_imponible" value="${r.base_imponible||0}"></div>
     <div class="form-group"><label class="form-label">Aranceles</label><input class="form-input" type="number" step="0.01" name="aranceles" value="${r.aranceles||0}"></div></div>
-    <div class="form-row"><div class="form-group"><label class="form-label">Pagado (con IVA)</label><input class="form-input" type="number" step="0.01" name="pagado" value="${r.pagado||0}"></div>
-    <div class="form-group"><label class="form-label">Estado</label><select class="form-input" name="estado">${ests}</select></div></div>
-    <div class="form-row"><div class="form-group"><label class="form-label">Autorización</label><select class="form-input" name="autorizacion"><option${r.autorizacion==='Sí'?' selected':''}>Sí</option><option${r.autorizacion==='No'?' selected':''}>No</option></select></div>
-    <div class="form-group"><label class="form-label">Fecha pago real</label><input class="form-input" type="date" name="fecha_pago_real" value="${_isoDate(r.fecha_pago_real)}"></div></div>
-    <div class="form-row single"><div class="form-group"><label class="form-label">Notas</label><input class="form-input" name="notas" value="${_esc(r.notas)}"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Retención IRPF</label><select class="form-input" name="pct_irpf"><option${(!r.pct_irpf||r.pct_irpf==='No aplica')?' selected':''}>No aplica</option><option${r.pct_irpf==='7%'?' selected':''}>7%</option><option${r.pct_irpf==='15%'?' selected':''}>15%</option></select></div>
+    <div class="form-group"><label class="form-label">Pagado (con IVA)</label><input class="form-input" type="number" step="0.01" name="pagado" value="${r.pagado||0}"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Estado</label><select class="form-input" name="estado">${ests}</select></div>
+    <div class="form-group"><label class="form-label">Autorización</label><select class="form-input" name="autorizacion"><option${r.autorizacion==='Sí'?' selected':''}>Sí</option><option${r.autorizacion==='No'?' selected':''}>No</option></select></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Fecha pago real</label><input class="form-input" type="date" name="fecha_pago_real" value="${_isoDate(r.fecha_pago_real)}"></div>
+    <div class="form-group"><label class="form-label">Notas</label><input class="form-input" name="notas" value="${_esc(r.notas)}"></div></div>
     <div class="form-actions"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Guardar</button></div>
   </form>`);
 }
@@ -1311,8 +1321,10 @@ async function saveAP(e,id){
   const pctIva=parseFloat(row.pct_iva)||0;
   const aranceles=parseFloat(row.aranceles)||0;
   const pagado=parseFloat(row.pagado)||0;
+  const pctIrpfNum=row.pct_irpf&&row.pct_irpf!=='No aplica'?parseFloat(row.pct_irpf)||0:0;
   row.iva=+(base*pctIva/100).toFixed(2);
   row.total=+(base+row.iva+aranceles).toFixed(2);
+  row.importe_retencion=+(base*pctIrpfNum/100).toFixed(2);
   row.pendiente=+(row.total-pagado).toFixed(2);
   if(row.fecha_factura) row.fecha_factura=_fmtD(row.fecha_factura);
   if(row.fecha_vto) row.fecha_vto=_fmtD(row.fecha_vto);
@@ -1405,9 +1417,10 @@ function openAPForm(){
     <div class="form-group"><label class="form-label">Días vto</label><select class="form-input" name="dias_vto">${dias}</select></div></div>
     <div class="form-row"><div class="form-group"><label class="form-label">Base imponible</label><input class="form-input" type="number" step="0.01" name="base_imponible" value="0"></div>
     <div class="form-group"><label class="form-label">Aranceles</label><input class="form-input" type="number" step="0.01" name="aranceles" value="0"></div></div>
-    <div class="form-row"><div class="form-group"><label class="form-label">Estado</label><select class="form-input" name="estado">${ests}</select></div>
-    <div class="form-group"><label class="form-label">Autorización</label><select class="form-input" name="autorizacion"><option>Sí</option><option>No</option></select></div></div>
-    <div class="form-row single"><div class="form-group"><label class="form-label">Notas</label><input class="form-input" name="notas"></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Retención IRPF</label><select class="form-input" name="pct_irpf"><option>No aplica</option><option>7%</option><option>15%</option></select></div>
+    <div class="form-group"><label class="form-label">Estado</label><select class="form-input" name="estado">${ests}</select></div></div>
+    <div class="form-row"><div class="form-group"><label class="form-label">Autorización</label><select class="form-input" name="autorizacion"><option>Sí</option><option>No</option></select></div>
+    <div class="form-group"><label class="form-label">Notas</label><input class="form-input" name="notas"></div></div>
     <div class="form-actions"><button type="button" class="btn btn-ghost" onclick="closeModal()">Cancelar</button><button type="submit" class="btn btn-primary">Guardar</button></div>
   </form>`);
 }
@@ -1417,10 +1430,11 @@ async function submitAP(e){
   const base=parseFloat(row.base_imponible)||0;
   const pctIva=parseFloat(row.pct_iva)||0;
   const aranceles=parseFloat(row.aranceles)||0;
+  const pctIrpfNum=row.pct_irpf&&row.pct_irpf!=='No aplica'?parseFloat(row.pct_irpf)||0:0;
   row.iva=+(base*pctIva/100).toFixed(2);
   row.total=+(base+row.iva+aranceles).toFixed(2);
+  row.importe_retencion=+(base*pctIrpfNum/100).toFixed(2);
   row.pagado=0; row.pendiente=row.total;
-  // Calcular fecha_vto (antes de convertir fecha_factura)
   if(row.fecha_factura && row.dias_vto) row.fecha_vto=_calcFechaVto(row.fecha_factura, row.dias_vto);
   if(row.fecha_factura) row.fecha_factura=_dateFromISO(row.fecha_factura);
   const res=await api.post('/api/ap',row);

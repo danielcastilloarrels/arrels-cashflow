@@ -96,6 +96,7 @@ AR_COLS = ["id","cliente","nro_factura","categoria","fecha_factura","dias_vto",
            "estado","notas"]
 AP_COLS = ["id","proveedor","nro_factura","categoria","fecha_factura","dias_vto",
            "fecha_vto","fecha_pago_real","base_imponible","pct_iva","iva","aranceles",
+           "pct_irpf","importe_retencion",
            "total","pagado","pendiente","autorizacion","estado","notas"]
 CONF_COLS  = ["id","proveedor","nro_factura","fecha_pago","plazo_dias","fecha_vto",
               "importe","estado","pendiente","notas"]
