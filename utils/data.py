@@ -158,9 +158,15 @@ def init_db():
     INSERT INTO config (key, value) VALUES ('confirming_limit', '150000')
         ON CONFLICT (key) DO NOTHING;
     """
+    # Migraciones para columnas añadidas tras la creación inicial de tablas
+    migrations = """
+    ALTER TABLE payables ADD COLUMN IF NOT EXISTS pct_irpf TEXT DEFAULT 'No aplica';
+    ALTER TABLE payables ADD COLUMN IF NOT EXISTS importe_retencion REAL DEFAULT 0;
+    """
     with _db() as conn:
         with conn.cursor() as cur:
             cur.execute(sql)
+            cur.execute(migrations)
 
 # ── GENERIC LOAD / SAVE ───────────────────────────────────────────────────────
 def _load(table: str, cols: list[str]) -> pd.DataFrame:
