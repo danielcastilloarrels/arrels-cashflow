@@ -477,15 +477,31 @@ async function loadSidebar(){
 }
 
 // ── DASHBOARD ─────────────────────────────────────────────────────────────────
+let _dashDesde=''; // filtro fecha inicio del forecast
+let _dashRawFc=[],_dashRawIva=[],_dashRawConf=[],_dashConfLimit=150000,_dashBankTotal=0,_dashRawAlerts=null;
+
 pages.dashboard=async()=>{
   const [d, ivaRes, confRes, cfgRes]=await Promise.all([
     api.get('/api/dashboard'), api.get('/api/iva'), api.get('/api/conf'), api.get('/api/config')
   ]);
-  const fc=d.forecast||[];
-  const ivaData=ivaRes.data||[];
-  const confData=confRes.data||[];
-  const confLimit=+(cfgRes.confirming_limit||150000);
-  const bankTotal=d.bank_total||0;
+  _dashRawFc=d.forecast||[];
+  _dashRawIva=ivaRes.data||[];
+  _dashRawConf=confRes.data||[];
+  _dashConfLimit=+(cfgRes.confirming_limit||150000);
+  _dashBankTotal=d.bank_total||0;
+  _dashRawAlerts=d.alerts;
+  _renderDashboard();
+};
+
+function _renderDashboard(){
+  // Destruir gráficos previos antes de re-renderizar
+  _extraCharts.forEach(c=>{try{c.destroy();}catch(e){}});_extraCharts=[];
+
+  const fc=_dashDesde?_dashRawFc.filter(w=>w.semana>=_dashDesde):_dashRawFc;
+  const ivaData=_dashRawIva;
+  const confData=_dashRawConf;
+  const confLimit=_dashConfLimit;
+  const bankTotal=_dashBankTotal;
   const today=new Date().toLocaleDateString('es-ES',{day:'2-digit',month:'long',year:'numeric'});
 
   // ── Posición confirming actual ────────────────────────────────────────────
@@ -496,6 +512,7 @@ pages.dashboard=async()=>{
   const ivaByWeek={};
   ivaData.filter(x=>x.cuota!==0&&x.cuota!=null).forEach(x=>{
     const iso=_dateToISO(x.vto_hacienda); if(!iso) return;
+    if(_dashDesde&&iso<_dashDesde) return; // respetar filtro fecha inicio
     const wk=_weekOf(iso);
     ivaByWeek[wk]=(ivaByWeek[wk]||0)+x.cuota;
   });
@@ -542,30 +559,39 @@ pages.dashboard=async()=>{
   });
 
   // ── HTML ─────────────────────────────────────────────────────────────────
+  const al=_dashRawAlerts||{cobros_vencidos:{count:0,amount:0},pagos_vencidos:{count:0,amount:0},confirming:{count:0,amount:0}};
   const alertSection=`
     <div class="alert-section-label">Alertas que requieren acción</div>
     <div class="alert-row">
       <div class="alert-card danger">
-        <div class="alert-count">${d.alerts.cobros_vencidos.count}</div>
+        <div class="alert-count">${al.cobros_vencidos.count}</div>
         <div class="alert-label">Cobros vencidos sin cobrar</div>
-        <div class="alert-amount">${fmt(d.alerts.cobros_vencidos.amount)} pendientes</div>
+        <div class="alert-amount">${fmt(al.cobros_vencidos.amount)} pendientes</div>
       </div>
       <div class="alert-card warning">
-        <div class="alert-count">${d.alerts.pagos_vencidos.count}</div>
+        <div class="alert-count">${al.pagos_vencidos.count}</div>
         <div class="alert-label">Pagos vencidos sin pagar</div>
-        <div class="alert-amount">${fmt(d.alerts.pagos_vencidos.amount)} pendientes</div>
+        <div class="alert-amount">${fmt(al.pagos_vencidos.amount)} pendientes</div>
       </div>
       <div class="alert-card info">
-        <div class="alert-count">${d.alerts.confirming.count}</div>
+        <div class="alert-count">${al.confirming.count}</div>
         <div class="alert-label">Confirming vence esta semana</div>
-        <div class="alert-amount">${fmt(d.alerts.confirming.amount)}</div>
+        <div class="alert-amount">${fmt(al.confirming.amount)}</div>
       </div>
     </div>`;
 
   const html=`
     <div class="page-top">
       <h1 class="page-title">Dashboard</h1>
-      <div class="page-badge">📅 ${today}</div>
+      <div style="display:flex;align-items:center;gap:12px">
+        <div style="display:flex;align-items:center;gap:6px">
+          <label style="font-size:12px;color:var(--gray)">Desde</label>
+          <input type="date" style="font-size:12px;padding:4px 8px;border:1px solid #e5e7eb;border-radius:6px;background:#fff"
+            value="${_dashDesde}" onchange="_dashDesde=this.value;_renderDashboard()">
+          ${_dashDesde?`<button class="btn btn-ghost" style="padding:3px 8px;font-size:11px" onclick="_dashDesde='';_renderDashboard()">✕ Todo</button>`:''}
+        </div>
+        <div class="page-badge">📅 ${today}</div>
+      </div>
     </div>
 
     <div class="kpi-row" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin-bottom:16px">
