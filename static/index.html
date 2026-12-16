@@ -909,6 +909,7 @@ function renderARTab(){
       <button class="btn btn-ghost" onclick="document.getElementById('ar-import-file').click()">📥 Importar</button>
       <input type="file" id="ar-import-file" accept=".xlsx,.xls" style="display:none" onchange="importARFromFile(this)">
       <button class="btn btn-ghost" onclick="downloadXLS(_arData,'cobros')">⬇ XLS</button>
+      <button class="btn btn-ghost" style="color:var(--red)" onclick="vaciarTabla('ar')">🗑 Vaciar todo</button>
       <button class="btn btn-primary" onclick="openARForm()">+ Nueva factura</button>
     </div>
   </div>
@@ -983,6 +984,7 @@ function renderAPTab(){
     <div style="display:flex;gap:8px">
       <button class="btn btn-ghost" onclick="clearAPF()">✕ Limpiar</button>
       <button class="btn btn-ghost" onclick="downloadXLS(_apData,'pagos')">⬇ XLS</button>
+      <button class="btn btn-ghost" style="color:var(--red)" onclick="vaciarTabla('ap')">🗑 Vaciar todo</button>
       <button class="btn btn-primary" onclick="openAPForm()">+ Nueva factura</button>
     </div>
   </div>
@@ -1050,6 +1052,7 @@ function renderConfTab(){
     <div style="display:flex;gap:8px">
       <button class="btn btn-ghost" onclick="clearCFF()">✕ Limpiar</button>
       <button class="btn btn-ghost" onclick="downloadXLS(_confData,'confirming')">⬇ XLS</button>
+      <button class="btn btn-ghost" style="color:var(--red)" onclick="vaciarTabla('conf')">🗑 Vaciar todo</button>
       <button class="btn btn-primary" onclick="openConfForm()">+ Nueva línea</button>
     </div>
   </div>
@@ -1080,6 +1083,25 @@ function clearCFF(){ _cfF={q:'',proveedor:'',estado:'',vtoD:'',vtoH:''}; _refres
 async function deleteAR(id){ if(!confirm('¿Eliminar?')) return; await api.del('/api/ar/'+id); _arData=_arData.filter(r=>r.id!=id); document.getElementById('tab-ar').innerHTML=renderARTab(); }
 async function deleteAP(id){ if(!confirm('¿Eliminar?')) return; await api.del('/api/ap/'+id); _apData=_apData.filter(r=>r.id!=id); document.getElementById('tab-ap').innerHTML=renderAPTab(); }
 async function deleteConf(id){ if(!confirm('¿Eliminar?')) return; await api.del('/api/conf/'+id); _confData=_confData.filter(r=>r.id!=id); _refreshConfTab(); }
+
+// Vaciar tabla completa (doble confirmación)
+const _TABLA_LABELS={ar:'Cobros (AR)',ap:'Pagos (AP)',conf:'Confirming'};
+async function vaciarTabla(tabla){
+  const label=_TABLA_LABELS[tabla]||tabla;
+  if(!confirm(`⚠️ ¿Seguro que quieres borrar TODOS los registros de ${label}?\n\nEsta acción no se puede deshacer.`)) return;
+  if(!confirm(`Confirma de nuevo: se eliminarán TODOS los registros de ${label}.`)) return;
+  await api.del(`/api/${tabla}/all`);
+  if(tabla==='ar'){ _arData=[]; document.getElementById('tab-ar').innerHTML=renderARTab(); }
+  if(tabla==='ap'){ _apData=[]; document.getElementById('tab-ap').innerHTML=renderAPTab(); }
+  if(tabla==='conf'){ _confData=[]; _refreshConfTab(); }
+  // Si se vacían AR o AP, ofrecer borrar también los ajustes manuales de IVA
+  if((tabla==='ar'||tabla==='ap') && _ivaAjustes && _ivaAjustes.length>0){
+    if(confirm(`Hay ${_ivaAjustes.length} ajuste(s) manual(es) de IVA.\n¿Quieres borrarlos también?`)){
+      await api.del('/api/iva-ajustes/all');
+      _ivaAjustes=[];
+    }
+  }
+}
 
 // ── EDIT HELPERS ──────────────────────────────────────────────────────────────
 const _esc=s=>String(s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');

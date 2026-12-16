@@ -42,7 +42,7 @@ from utils.data import (
     load_config, save_config,
     save_ar, save_ap, save_conf, save_bank, save_proj, save_flows, save_iva_ajustes,
     add_ar_row, add_ap_row, add_conf_row, add_bank_row, add_proj_row, add_flow_row, add_iva_ajuste_row,
-    compute_forecast, _parse_date, _next_id, AR_COLS,
+    compute_forecast, _parse_date, _next_id, AR_COLS, AP_COLS, CONF_COLS,
 )
 
 logger = logging.getLogger("arrels")
@@ -217,6 +217,12 @@ async def post_ar(request: Request):
     df = add_ar_row(body)
     return {"ok": True, "data": df_to_records(df)}
 
+@app.delete("/api/ar/all")
+async def delete_ar_all():
+    df = load_ar()
+    save_ar(pd.DataFrame(columns=df.columns if not df.empty else AR_COLS))
+    return {"ok": True}
+
 @app.delete("/api/ar/{row_id}")
 async def delete_ar(row_id: str):
     df = load_ar()
@@ -282,6 +288,12 @@ async def post_ap(request: Request):
     df = add_ap_row(body)
     return {"ok": True, "data": df_to_records(df)}
 
+@app.delete("/api/ap/all")
+async def delete_ap_all():
+    df = load_ap()
+    save_ap(pd.DataFrame(columns=df.columns if not df.empty else AP_COLS))
+    return {"ok": True}
+
 @app.delete("/api/ap/{row_id}")
 async def delete_ap(row_id: str):
     df = load_ap()
@@ -329,6 +341,12 @@ async def post_conf(request: Request):
     body = await request.json()
     df = add_conf_row(body)
     return {"ok": True, "data": df_to_records(df)}
+
+@app.delete("/api/conf/all")
+async def delete_conf_all():
+    df = load_conf()
+    save_conf(pd.DataFrame(columns=df.columns if not df.empty else CONF_COLS))
+    return {"ok": True}
 
 @app.delete("/api/conf/{row_id}")
 async def delete_conf(row_id: str):
@@ -569,6 +587,12 @@ async def put_iva_ajuste(row_id: str, request: Request):
     except Exception as e:
         logger.error("PUT IVA ajuste %s: %s", row_id, e)
         raise HTTPException(500, detail=str(e))
+
+@app.delete("/api/iva-ajustes/all")
+async def delete_iva_ajustes_all():
+    df = load_iva_ajustes()
+    save_iva_ajustes(pd.DataFrame(columns=df.columns if not df.empty else ["id","mes","concepto","ajuste_cobros","ajuste_pagos","notas"]))
+    return {"ok": True}
 
 @app.delete("/api/iva-ajustes/{id}")
 async def delete_iva_ajuste(id: str):
