@@ -2409,7 +2409,7 @@ function renderEscenarios(){
           }}},
         scales:{
           y:{stacked:true,ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
-          x:{grid:{display:false},ticks:{font:{size:10},maxRotation:45,minRotation:30,maxTicksLimit:8}}
+          x:{grid:{display:false},ticks:{font:{size:10},maxRotation:45,minRotation:30}}
         }}});
     _extraCharts.push(ch);
   }
@@ -2435,7 +2435,7 @@ function renderEscenarios(){
           tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(Math.abs(c.raw))}}},
         scales:{
           y:{ticks:{callback:v=>fmt(Math.abs(v)),font:{size:9}},grid:{color:'#f3f4f6'}},
-          x:{grid:{display:false},ticks:{font:{size:9},maxRotation:45,minRotation:30,maxTicksLimit:6}}
+          x:{grid:{display:false},ticks:{font:{size:9},maxRotation:45,minRotation:30,maxTicksLimit:12}}
         }}});
     _extraCharts.push(ch);
   });
