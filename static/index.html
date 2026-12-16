@@ -2299,7 +2299,7 @@ function renderEscenarios(){
     const rows=pf.map(r=>{
       const net=(+r.ingresos||0)-(+r.gastos||0);
       return `<tr>
-        <td>${dateLabel(r.semana)}</td>
+        <td>${_weekLabel(r.semana)}</td>
         <td class="td-num td-amt-pos">${fmt(+r.ingresos||0)}</td>
         <td class="td-num td-amt-neg">${fmt(+r.gastos||0)}</td>
         <td class="td-num ${net>=0?'td-amt-pos':'td-amt-neg'}">${fmt(net)}</td>
