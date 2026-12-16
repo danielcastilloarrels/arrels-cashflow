@@ -834,11 +834,18 @@ let _cfF={q:'',proveedor:'',estado:'',vtoD:'',vtoH:''};
 let _arSort={col:'',dir:1}, _apSort={col:'',dir:1}, _cfSort={col:'',dir:1};
 function _sortData(arr,col,dir){
   if(!col) return arr;
+  // Helper: si el valor parece fecha DD/MM/YYYY o DD/MM/YY, convertir a ISO para comparación correcta
+  const _toSortKey = v => {
+    const s = String(v||'');
+    const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);
+    if(m){ const yr=m[3].length===2?'20'+m[3]:m[3]; return `${yr}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`; }
+    return s;
+  };
   return [...arr].sort((a,b)=>{
     const va=a[col],vb=b[col];
     const na=+va,nb=+vb;
     if(va!==''&&vb!==''&&!isNaN(na)&&!isNaN(nb)) return (na-nb)*dir;
-    return String(va||'').localeCompare(String(vb||''),undefined,{numeric:true})*dir;
+    return _toSortKey(va).localeCompare(_toSortKey(vb),undefined,{numeric:true})*dir;
   });
 }
 function _th(label,col,st,fn,cls=''){
