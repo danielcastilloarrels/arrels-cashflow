@@ -1376,13 +1376,20 @@ function renderFinanciacion(){
   let weekStart=new Date(today); weekStart.setDate(weekStart.getDate()+diffToMon);
   for(let w=0;w<16;w++){
     const wEnd=new Date(weekStart); wEnd.setDate(wEnd.getDate()+6);
-    const wIso=weekStart.toISOString().slice(0,10);
-    const wEndIso=wEnd.toISOString().slice(0,10);
+    // Usar componentes locales para evitar desfase UTC+1/+2
+    const y=weekStart.getFullYear(), mo=String(weekStart.getMonth()+1).padStart(2,'0');
     const dd=String(weekStart.getDate()).padStart(2,'0');
-    const mm=String(weekStart.getMonth()+1).padStart(2,'0');
+    const ye=wEnd.getFullYear(), moe=String(wEnd.getMonth()+1).padStart(2,'0');
+    const dde=String(wEnd.getDate()).padStart(2,'0');
+    const wIso=`${y}-${mo}-${dd}`;
+    const wEndIso=`${ye}-${moe}-${dde}`;
+    // Número de semana ISO
+    const t=new Date(weekStart); t.setDate(t.getDate()+3-(t.getDay()+6)%7);
+    const y4=new Date(t.getFullYear(),0,4);
+    const wkNum=1+Math.round(((t-y4)/864e5-3+(y4.getDay()+6)%7)/7);
     const amt=confPend.filter(r=>r.fecha_vto>=wIso&&r.fecha_vto<=wEndIso)
                       .reduce((s,r)=>s+(+r.pendiente||+r.importe||0),0);
-    vencWeeks.push({label:`${dd}/${mm}`,iso:wIso,amt});
+    vencWeeks.push({label:`S${wkNum} - ${dd}/${mo}`,iso:wIso,amt});
     weekStart.setDate(weekStart.getDate()+7);
   }
 
