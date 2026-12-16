@@ -469,10 +469,15 @@ pages.dashboard=async()=>{
     const apAmt=w.pagos||0;
     const sp1=Math.max(0,confLimit-enUso);
     const apConf=Math.min(apAmt,sp1); enUso+=apConf; cash-=(apAmt-apConf);
-    // IVA → confirming primero, luego caja
+    // IVA → si positivo: pago (cascada confirming→caja); si negativo: devolución Hacienda→caja directa
     const ivaAmt=ivaByWeek[w.semana]||0;
-    const sp2=Math.max(0,confLimit-enUso);
-    const ivaConf=Math.min(ivaAmt,sp2); enUso+=ivaConf; cash-=(ivaAmt-ivaConf);
+    let ivaConf=0, ivaRefund=0;
+    if(ivaAmt>0){
+      const sp2=Math.max(0,confLimit-enUso);
+      ivaConf=Math.min(ivaAmt,sp2); enUso+=ivaConf; cash-=(ivaAmt-ivaConf);
+    } else if(ivaAmt<0){
+      ivaRefund=-ivaAmt; cash+=ivaRefund;
+    }
     // Si caja negativa → socios aportan
     const socios=Math.max(0,-cash); cash=Math.max(0,cash);
     return{
@@ -482,7 +487,8 @@ pages.dashboard=async()=>{
       confSaldoFinal:Math.round(confLimit-enUso),
       cashIni, cajaAR:Math.round(arAmt),
       cajaConfVenc:Math.round(confVenc),
-      cajaDisp:Math.round((apAmt-apConf)+(ivaAmt-ivaConf)),
+      cajaDisp:Math.round((apAmt-apConf)+Math.max(0,ivaAmt-ivaConf)),
+      cajaIvaRefund:Math.round(ivaRefund),
       cajaSocios:Math.round(socios),
       cajaSaldoFinal:Math.round(cash),
     };
@@ -560,7 +566,7 @@ pages.dashboard=async()=>{
     </div>
     <div class="card chart-card" style="margin-bottom:16px">
       <div class="section-title">Caja disponible semanal</div>
-      <div style="font-size:11px;color:var(--gray);margin-bottom:6px">🟩 Cobros AR · 🟧 Venc.conf · 🟥 Pagos caja · <span style="color:#0ea5e9">— Caja (eje dcha.)</span></div>
+      <div style="font-size:11px;color:var(--gray);margin-bottom:6px">🟩 Cobros AR · 🟦 Dev. IVA · 🟧 Venc.conf · 🟥 Pagos caja · <span style="color:#0ea5e9">— Caja (eje dcha.)</span></div>
       <div style="height:230px"><canvas id="chart-caja-disp"></canvas></div>
     </div>
     <div class="card chart-card" style="margin-bottom:16px">
@@ -607,6 +613,7 @@ pages.dashboard=async()=>{
       labels:simData.map(w=>w.label),
       datasets:[
         {label:'Cobros AR',data:simData.map(w=>w.cajaAR),backgroundColor:'rgba(22,163,74,.7)',borderRadius:3,order:2},
+        {label:'Dev. IVA Hacienda',data:simData.map(w=>w.cajaIvaRefund),backgroundColor:'rgba(20,184,166,.75)',borderRadius:3,order:2},
         {label:'Venc. confirming',data:simData.map(w=>-w.cajaConfVenc),backgroundColor:'rgba(217,119,6,.7)',borderRadius:3,order:2},
         {label:'Pagos caja',data:simData.map(w=>-w.cajaDisp),backgroundColor:'rgba(220,38,38,.7)',borderRadius:3,order:2},
         {label:'Socios',data:simData.map(w=>-w.cajaSocios),backgroundColor:'rgba(139,92,246,.7)',borderRadius:3,order:2},
@@ -1828,9 +1835,13 @@ function _cascadeSim(fc, ivaByWeek, confPend, confLimit, bankTotal, extraByWeek=
     // AP → confirming primero, luego caja
     const sp1=Math.max(0,confLimit-enUso);
     const apConf=Math.min(apAmt,sp1); enUso+=apConf; cash-=(apAmt-apConf);
-    // IVA → confirming primero, luego caja
-    const sp2=Math.max(0,confLimit-enUso);
-    const ivaConf=Math.min(ivaAmt,sp2); enUso+=ivaConf; cash-=(ivaAmt-ivaConf);
+    // IVA → si positivo: pago (cascada confirming→caja); si negativo: devolución Hacienda→caja directa
+    if(ivaAmt>0){
+      const sp2=Math.max(0,confLimit-enUso);
+      const ivaConf=Math.min(ivaAmt,sp2); enUso+=ivaConf; cash-=(ivaAmt-ivaConf);
+    } else if(ivaAmt<0){
+      cash+=(-ivaAmt);
+    }
     // Socios si caja negativa
     const socios=Math.max(0,-cash); cash=Math.max(0,cash);
     const confDisp=Math.max(0,confLimit-enUso);
