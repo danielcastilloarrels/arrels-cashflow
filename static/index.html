@@ -404,7 +404,9 @@ function _weekOf(isoDate){
   const d=new Date(isoDate+'T00:00:00');
   const day=d.getDay(); const diff=day===0?-6:1-day;
   d.setDate(d.getDate()+diff);
-  return d.toISOString().slice(0,10);
+  // Usar componentes locales (no toISOString que usa UTC y desfasa en UTC+1/+2)
+  const y=d.getFullYear(), m=String(d.getMonth()+1).padStart(2,'0'), dd=String(d.getDate()).padStart(2,'0');
+  return `${y}-${m}-${dd}`;
 }
 window.addEventListener('hashchange',()=>navigate(location.hash.slice(1)||'dashboard'));
 window.addEventListener('load',()=>{
