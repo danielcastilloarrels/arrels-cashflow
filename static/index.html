@@ -906,8 +906,8 @@ async function importARFromFile(input){
       const cliente   = String(r['Cliente']||'').trim();
       const nro       = String(r['Nº Factura']||'').trim();
       const cat       = String(r['Categoría']||'Otros').trim();
-      const pctIvaStr = String(r['% IVA']||'21%').replace('%','').trim();
-      const pctIva    = parseFloat(pctIvaStr)||21;
+      const pctIvaStr = String(r['% IVA']!=null&&r['% IVA']!==''?r['% IVA']:'21%').replace('%','').trim();
+      const pctIva    = pctIvaStr===''?21:isNaN(parseFloat(pctIvaStr))?21:parseFloat(pctIvaStr);
       const fechaFact = _dateToISO(String(r['Fecha Factura (DD/MM/AA)']||''));
       const diasVto   = String(r['Días Vto']||'60').trim();
       const base      = parseFloat(String(r['Base Imponible (sin IVA)']||'0').replace(',','.'))||0;
