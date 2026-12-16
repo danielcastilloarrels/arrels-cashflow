@@ -937,38 +937,74 @@ async function importAPFromFile(input){
   input.value='';
   try{
     const buf=await file.arrayBuffer();
-    const wb=XLSX.read(buf,{type:'array'});
+    // cellDates:true → las fechas de Excel llegan como objetos Date de JS (sin ambigüedad de locale)
+    const wb=XLSX.read(buf,{type:'array',cellDates:true});
     const ws=wb.Sheets[wb.SheetNames[0]];
-    const rawRows=XLSX.utils.sheet_to_json(ws,{raw:false,defval:''});
+    const rawRows=XLSX.utils.sheet_to_json(ws,{raw:true,defval:''});
     if(!rawRows.length){ alert('El fichero está vacío.'); return; }
+
+    // Convierte cualquier valor de celda de fecha a ISO YYYY-MM-DD
+    const cellToISO = val => {
+      if(!val) return '';
+      if(val instanceof Date){
+        const y=val.getFullYear(), m=String(val.getMonth()+1).padStart(2,'0'), d=String(val.getDate()).padStart(2,'0');
+        return `${y}-${m}-${d}`;
+      }
+      return _dateToISO(String(val));
+    };
 
     const rows=rawRows.map(r=>{
       const proveedor  = String(r['Proveedor']||'').trim();
       const nro        = String(r['Nº Factura']||'').trim();
       const cat        = String(r['Categoría']||'Otros').trim();
-      const pctIvaStr  = String(r['% IVA']||'21%').replace('%','').trim();
-      const pctIva     = parseFloat(pctIvaStr)||21;
-      const fechaFact  = _dateToISO(String(r['Fecha Factura (DD/MM/AA)']||''));
-      const diasVto    = String(r['Días Vto']||'60').trim();
-      const base       = parseFloat(String(r['Base Imponible (sin IVA)']||'0').replace(',','.'))||0;
-      const aranceles  = parseFloat(String(r['Aranceles']||'0').replace(',','.'))||0;
-      const pctIrpfRaw = String(r['Retención IRPF (No aplica/7%/15%)']||'No aplica').trim();
-      const pctIrpf    = ['7%','15%'].includes(pctIrpfRaw)?pctIrpfRaw:'No aplica';
-      const pctIrpfNum = pctIrpf==='No aplica'?0:parseFloat(pctIrpf)||0;
-      const autorizacion = String(r['Autorización']||'').trim();
+
+      // % IVA: soporta "21%", 0.21 (decimal Excel) o 21 (entero)
+      const ivaRaw = r['% IVA']||r['IVA %']||0;
+      const ivaNum = typeof ivaRaw==='number'?(ivaRaw>0&&ivaRaw<1?+(ivaRaw*100).toFixed(1):ivaRaw):parseFloat(String(ivaRaw).replace('%',''))||0;
+
+      // Fecha factura — soporta ambos nombres de columna
+      const fechaFact = cellToISO(r['Fecha Factura (DD/MM/AAAA)']||r['Fecha Factura (DD/MM/AA)']||'');
+
+      // Días Vto — puede ser un número de días O una fecha de vencimiento directa
+      const diasRaw = r['Días Vencimiento']||r['Días Vto']||'';
+      let diasVto='', fechaVto='';
+      if(diasRaw instanceof Date){
+        fechaVto=_dateFromISO(cellToISO(diasRaw)); // es fecha_vto directa
+      } else if(typeof diasRaw==='number'){
+        diasVto=String(diasRaw);
+        fechaVto=fechaFact?_calcFechaVto(fechaFact,diasVto):'';
+      } else {
+        diasVto=String(diasRaw)||'';
+        fechaVto=fechaFact&&diasVto?_calcFechaVto(fechaFact,diasVto):'';
+      }
+
+      const base       = parseFloat(r['Base Imponible (€)']||r['Base Imponible (sin IVA)']||0)||0;
+      const aranceles  = parseFloat(r['Aranceles']||0)||0;
+      const pagado     = parseFloat(r['Ya Pagado (€)']||r['Ya Pagado']||0)||0;
+
+      // Autorización — soporta "Sí/No", true/false, texto libre
+      const autRaw = r['Autorización (Sí/No)']||r['Autorización']||'';
+      const autorizacion = (autRaw===true||/^s[íi]$/i.test(String(autRaw).trim()))?'Sí':'No';
+
       const estado     = String(r['Estado']||'Pendiente').trim();
       const notas      = String(r['Notas']||'').trim();
 
-      const iva   = +(base*pctIva/100).toFixed(2);
+      // IRPF (campo nuevo — opcional en plantillas antiguas)
+      const pctIrpfRaw = String(r['Retención IRPF (No aplica/7%/15%)']||'No aplica').trim();
+      const pctIrpf    = ['7%','15%'].includes(pctIrpfRaw)?pctIrpfRaw:'No aplica';
+      const pctIrpfNum = pctIrpf==='No aplica'?0:parseFloat(pctIrpf)||0;
+
+      const iva   = +(base*ivaNum/100).toFixed(2);
       const total = +(base+iva+aranceles).toFixed(2);
       const importe_retencion = +(base*pctIrpfNum/100).toFixed(2);
-      const fechaVto = fechaFact?_calcFechaVto(fechaFact, diasVto):'';
+      const pendiente = +(total-pagado).toFixed(2);
+
       return{
-        proveedor, nro_factura:nro, categoria:cat, pct_iva:pctIva+'%',
+        proveedor, nro_factura:nro, categoria:cat, pct_iva:ivaNum+'%',
         fecha_factura:fechaFact?_dateFromISO(fechaFact):'',
         dias_vto:diasVto, fecha_vto:fechaVto, fecha_pago_real:'',
         base_imponible:base, iva, aranceles, pct_irpf:pctIrpf, importe_retencion,
-        total, pagado:0, pendiente:total,
+        total, pagado, pendiente,
         autorizacion, estado, notas
       };
     }).filter(r=>r.proveedor);
