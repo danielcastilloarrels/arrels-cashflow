@@ -2079,7 +2079,7 @@ function _cascadeSim(fc, ivaByWeek, confPend, confLimit, bankTotal, extraByWeek=
     const wDate=new Date(w.semana+'T00:00:00');
     const wEnd=new Date(wDate); wEnd.setDate(wEnd.getDate()+6);
     const wEndStr=`${wEnd.getFullYear()}-${String(wEnd.getMonth()+1).padStart(2,'0')}-${String(wEnd.getDate()).padStart(2,'0')}`;
-    const confVenc=confPend.filter(r=>r.fecha_vto>=w.semana&&r.fecha_vto<=wEndStr)
+    const confVenc=confPend.filter(r=>{ const iso=_dateToISO(r.fecha_vto); return iso>=w.semana&&iso<=wEndStr; })
                            .reduce((s,r)=>s+(+r.pendiente||0),0);
     const arAmt =(w.ingresos||0)+(extraByWeek[w.semana]||0);
     const apAmt = w.pagos||0;
