@@ -242,6 +242,7 @@ label.form-label{font-size:11.5px;font-weight:600;color:#374151}
     <a href="#financiacion" class="nav-link" data-page="financiacion"><span class="nav-icon">⬡</span> Financiación</a>
     <a href="#iva" class="nav-link" data-page="iva"><span class="nav-icon">%</span> IVA</a>
     <a href="#escenarios" class="nav-link" data-page="escenarios"><span class="nav-icon">◎</span> Escenarios</a>
+    <a href="#manual" class="nav-link" data-page="manual"><span class="nav-icon">📖</span> Manual</a>
   </div>
   <div class="sb-cuentas" id="sb-cuentas">
     <div class="sb-cuentas-title">Cuentas</div>
@@ -2292,6 +2293,86 @@ function previewProyectoExcel(input){
   };
   reader.readAsArrayBuffer(file);
 }
+
+// ── MANUAL ────────────────────────────────────────────────────────────────────
+pages.manual=()=>{
+  const s=(t,b)=>`<div class="card" style="padding:24px 28px;margin-bottom:16px">
+    <div class="section-title" style="font-size:15px;margin-bottom:12px">${t}</div>
+    ${b}
+  </div>`;
+  const p=(t)=>`<p style="font-size:13px;line-height:1.75;color:#374151;margin-bottom:10px">${t}</p>`;
+  const h3=(t)=>`<div style="font-size:13px;font-weight:600;color:var(--blue);margin:16px 0 6px">${t}</div>`;
+  const ul=(items)=>`<ul style="font-size:13px;line-height:1.75;color:#374151;padding-left:18px;margin-bottom:10px">${items.map(i=>`<li>${i}</li>`).join('')}</ul>`;
+  const ol=(items)=>`<ol style="font-size:13px;line-height:1.75;color:#374151;padding-left:18px;margin-bottom:10px">${items.map(i=>`<li style="margin-bottom:4px">${i}</li>`).join('')}</ol>`;
+  const dt=(q,a)=>`<div style="margin-bottom:14px"><div style="font-size:13px;font-weight:600;color:#111827;margin-bottom:4px">${q}</div><div style="font-size:13px;line-height:1.7;color:#374151">${a}</div></div>`;
+  const kw=(t)=>`<strong style="color:#111827">${t}</strong>`;
+
+  const html=`
+    <div class="page-top"><h1 class="page-title">📖 Manual de usuario</h1></div>
+
+    ${s('Qué es y para qué sirve',
+      p('ARRELS Cashflow es la herramienta central de seguimiento financiero de la sociedad. Permite conocer en todo momento la posición de liquidez (caja + confirming disponible), prever el comportamiento de los pagos y cobros en las próximas semanas, y simular el impacto de proyectos especiales antes de comprometerse con ellos.')+
+      p('El objetivo de la herramienta es que los socios puedan responder en cualquier momento a tres preguntas clave:')+
+      ol(['¿Cuánto dinero disponemos hoy (caja + confirming)?','¿Cuál será nuestra posición dentro de 4, 8 y 12 semanas?','¿Podemos asumir un nuevo proyecto sin poner en riesgo la liquidez?'])
+    )}
+
+    ${s('Guía de páginas',
+      p('La aplicación tiene cinco páginas accesibles desde el menú lateral.')+
+      h3('Dashboard')+
+      p('Visión general del estado financiero de la semana. Muestra tres KPIs clave (posición de caja, confirming disponible y disponibilidad total), el flujo en cascada que explica cómo se atienden los pagos cada semana, y tres gráficos de previsión a 14 semanas. Es la página de partida para los socios.')+
+      h3('Tesorería')+
+      p('Registro detallado de todas las operaciones, dividido en tres pestañas:')+
+      ul(['<b>Cobros (AR):</b> facturas emitidas a clientes, con fecha de cobro prevista e importe de IVA.','<b>Pagos (AP):</b> facturas recibidas de proveedores, con fecha de pago prevista, arancel si aplica e IVA.','<b>Confirming:</b> facturas de proveedor financiadas a través de la línea de confirming de Bankinter, con fecha de disposición y fecha de vencimiento.'])+
+      p('Incluye además el gráfico de confirming disponible proyectado y el gráfico de disponibilidad total (caja + confirming).')+
+      h3('Financiación')+
+      p('Gestión de los instrumentos financieros, en dos bloques:')+
+      ul(['<b>Cuentas bancarias:</b> saldo actual por cuenta (Sabadell, Bankinter 1, Bankinter 2) y saldo total. Permite actualizar manualmente el saldo de cada cuenta.','<b>Confirming:</b> KPIs del límite (límite total, dispuesto, disponible y % de utilización), gráfico de vencimientos semanales, gráfico de disponible proyectado y tabla de próximos vencimientos.'])+
+      h3('IVA')+
+      p('Resumen mensual del IVA devengado. Para cada mes muestra el IVA repercutido (cobros), el IVA soportado (pagos), la cuota neta a pagar o a favor, y la fecha límite de liquidación a Hacienda.')+
+      h3('Escenarios')+
+      p('Simulador de proyectos especiales. Permite crear proyectos con sus flujos de ingresos y gastos semana a semana, activarlos o desactivarlos, y ver en tiempo real el impacto sobre la disponibilidad total frente a la posición base.')
+    )}
+
+    ${s('Rutina semanal',
+      p('Antonella actualiza la herramienta cada semana, preferiblemente el lunes antes del mediodía. El proceso completo lleva entre 20 y 40 minutos.')+
+      ol([
+        '<b>Actualizar saldos bancarios</b> — Financiación → Cuentas bancarias → ✎ Actualizar en cada cuenta. Introducir fecha del extracto y saldo. Fuente: extracto bancario a fecha de lunes.',
+        '<b>Registrar nuevas facturas emitidas</b> — Tesorería → Cobros → + Nueva factura AR. Campos: número, cliente, fecha factura, fecha cobro prevista, base imponible, IVA (%). Si ya cobrada, cambiar estado a <i>Cobrada</i>.',
+        '<b>Registrar nuevas facturas recibidas</b> — Tesorería → Pagos → + Nueva factura AP. Campos: proveedor, fecha factura, fecha pago prevista, base imponible, IVA (%), arancel si aplica. Si se financia por confirming, no marcarla aquí.',
+        '<b>Registrar disposiciones de confirming</b> — Tesorería → Confirming → + Nuevo apunte. Campos: proveedor, referencia, importe (base + IVA), fecha disposición, fecha vencimiento. Al pagar a Bankinter, cambiar estado a <i>Pagado</i>.',
+        '<b>Actualizar estados de facturas pendientes</b> — Revisar pendientes en Cobros y Pagos. Cambiar a <i>Cobrada</i> o <i>Pagada</i> consultando el extracto.',
+        '<b>Revisar el Dashboard</b> — Verificar coherencia de KPIs y que no hay semanas en rojo en las próximas 4 semanas. Compartir captura con socios si hay situación de atención.',
+        '<b>Revisar vencimientos de IVA</b> — IVA → comprobar si hay liquidación con fecha límite en las próximas 4 semanas. Avisar a socios con antelación suficiente.'
+      ])
+    )}
+
+    ${s('Conceptos clave',
+      `<div style="display:flex;flex-direction:column;gap:10px">
+        ${[
+          ['Confirming','Línea de financiación de Bankinter que permite pagar a proveedores antes del vencimiento de la factura. Bankinter paga al proveedor en la fecha de disposición; ARRELS devuelve el importe en la fecha de vencimiento (normalmente 90-120 días después). El límite es el importe máximo que puede estar dispuesto simultáneamente.'],
+          ['Confirming disponible','Diferencia entre el límite total y el importe actualmente dispuesto. Es el margen de financiación libre para nuevas operaciones.'],
+          ['Cascada de pagos','Orden en que la herramienta simula cómo se atienden los pagos cada semana: primero confirming disponible, luego caja, luego aportación de socios si fuera necesario. Los vencimientos de confirming se pagan siempre con caja.'],
+          ['Disponibilidad total','Suma de caja más confirming disponible. Es el indicador principal de liquidez y el que aparece en el KPI central del Dashboard.'],
+          ['IVA devengado','Criterio contable por el que el IVA se registra en el momento de emisión o recepción de la factura, independientemente de cuándo se cobra o paga. La herramienta calcula la liquidación mensual de IVA y la fecha límite de pago a Hacienda.'],
+          ['Escenario','Proyecto especial con flujos de caja propios (ingresos y gastos semana a semana) que se superpone al forecast base para ver su impacto en la disponibilidad total.']
+        ].map(([k,v])=>`<div style="display:grid;grid-template-columns:160px 1fr;gap:12px;padding:10px 12px;background:#f8fafc;border-radius:8px;font-size:13px"><div style="font-weight:600;color:#111827">${k}</div><div style="line-height:1.65;color:#374151">${v}</div></div>`).join('')}
+      </div>`
+    )}
+
+    ${s('Preguntas frecuentes',
+      [
+        ['¿Por qué el saldo de caja del Dashboard no coincide con el extracto bancario?','El Dashboard muestra el saldo proyectado calculado a partir de los cobros y pagos registrados. El extracto bancario refleja movimientos reales ya ejecutados. La diferencia son facturas pendientes de cobro o pago. Si la diferencia es persistente, revisar si hay facturas marcadas como pendientes que ya se han liquidado.'],
+        ['¿Qué pasa si el confirming disponible llega a cero?','Todos los pagos a proveedores irán directamente contra caja. Si la caja tampoco es suficiente, la herramienta registrará una necesidad de aportación de socios (barra morada en los gráficos). Comunicarlo a los socios con la máxima antelación posible.'],
+        ['¿Cómo registro una factura que se paga mitad por caja y mitad por confirming?','Registrarla como dos apuntes separados: uno en Pagos (AP) por la parte que va a caja, y otro en Confirming por la parte financiada. Ambos con el mismo proveedor y la misma referencia.'],
+        ['¿Qué fecha de vencimiento pongo en un apunte de confirming?','La fecha en que Bankinter cargará el importe en la cuenta de ARRELS, comunicada en la confirmación de disposición. Si no se tiene certeza, utilizar la fecha de la factura más 90 días como estimación.'],
+        ['¿Puedo modificar una factura ya registrada?','Sí. En cualquier tabla, pulsar el icono de edición (lápiz) a la derecha de la fila para corregir cualquier campo. Los cambios se reflejan inmediatamente en todos los gráficos y KPIs.'],
+        ['¿Cómo añado un nuevo proyecto en Escenarios?','Ir a Escenarios, pulsar + Nuevo proyecto, darle un nombre, y añadir semana a semana los ingresos y gastos con los botones + Semana. Activar el checkbox del proyecto para ver su impacto en el gráfico de impacto combinado.'],
+        ['¿Cada cuánto tiempo hay que actualizar la herramienta?','Una vez a la semana es suficiente en condiciones normales. Si hay operaciones urgentes o se acerca un vencimiento de confirming relevante, conviene actualizarla antes.']
+      ].map(([q,a])=>dt(q,a)).join('')
+    )}
+  `;
+  document.getElementById('page-content').innerHTML=html;
+};
 
 async function submitImportProyecto(e){
   e.preventDefault();
