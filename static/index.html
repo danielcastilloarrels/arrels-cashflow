@@ -1049,8 +1049,8 @@ async function importAPFromFile(input){
 // ── CONFIRMING PLANTILLA / IMPORT ─────────────────────────────────────────────
 function downloadConfTemplate(){
   const templateRow = {
-    'Proveedor':'','Nº Factura':'','Fecha Pago (DD/MM/AA)':'','Plazo Días':'90',
-    'Importe':0,'Estado':'Pendiente','Notas':''
+    'Proveedor':'','Nº Factura':'','Fecha pago (DD/MM/AAAA)':'','Plazo (días)':'90',
+    'Importe (€)':0,'Estado':'Pendiente','Notas':''
   };
   const ws = XLSX.utils.json_to_sheet([templateRow]);
   ws['!cols']=[{wch:22},{wch:16},{wch:22},{wch:12},{wch:14},{wch:22},{wch:30}];
@@ -1064,25 +1064,40 @@ async function importConfFromFile(input){
   input.value='';
   try{
     const buf=await file.arrayBuffer();
-    const wb=XLSX.read(buf,{type:'array'});
+    const wb=XLSX.read(buf,{type:'array',cellDates:true});
     const ws=wb.Sheets[wb.SheetNames[0]];
-    const rawRows=XLSX.utils.sheet_to_json(ws,{raw:false,defval:''});
+    const rawRows=XLSX.utils.sheet_to_json(ws,{raw:true,defval:''});
     if(!rawRows.length){ alert('El fichero está vacío.'); return; }
 
+    const cellToISO = val => {
+      if(!val) return '';
+      if(val instanceof Date){
+        const y=val.getFullYear(), m=String(val.getMonth()+1).padStart(2,'0'), d=String(val.getDate()).padStart(2,'0');
+        return `${y}-${m}-${d}`;
+      }
+      return _dateToISO(String(val));
+    };
+
     const rows=rawRows.map(r=>{
-      const proveedor  = String(r['Proveedor']||'').trim();
-      const nro        = String(r['Nº Factura']||'').trim();
-      const fechaPago  = _dateToISO(String(r['Fecha Pago (DD/MM/AA)']||''));
-      const plazoDias  = String(r['Plazo Días']||'90').trim();
-      const importe    = parseFloat(String(r['Importe']||'0').replace(',','.'))||0;
-      const estado     = String(r['Estado']||'Pendiente').trim();
-      const notas      = String(r['Notas']||'').trim();
-      const fechaVto   = fechaPago?_calcFechaVto(fechaPago, plazoDias):'';
+      const proveedor = String(r['Proveedor']||'').trim();
+      const nro       = String(r['Nº Factura']||r['Nº factura']||r['Factura']||'').trim();
+      // Fecha pago — acepta distintos nombres de columna
+      const fechaPagoISO = cellToISO(r['Fecha pago (DD/MM/AAAA)']||r['Fecha Pago (DD/MM/AA)']||r['Fecha Pago']||r['Fecha pago']||'');
+      // Plazo días — acepta "Plazo (días)", "Plazo Días", "Plazo días", número
+      const plazoDias = String(r['Plazo (días)']||r['Plazo Días']||r['Plazo días']||r['Plazo']||'90').trim();
+      // Importe — acepta "Importe (€)", "Importe"
+      const importeRaw = r['Importe (€)']||r['Importe']||0;
+      const importe = typeof importeRaw==='number'?importeRaw:parseFloat(String(importeRaw).replace(',','.'))||0;
+      const estado  = String(r['Estado']||'Pendiente').trim();
+      const notas   = String(r['Notas']||'').trim();
+      // Fecha vencimiento = fecha pago + plazo días
+      const fechaVto = fechaPagoISO?_calcFechaVto(fechaPagoISO, plazoDias):'';
+      const pendiente = estado==='Pagado'?0:importe;
       return{
         proveedor, nro_factura:nro,
-        fecha_pago:fechaPago?_dateFromISO(fechaPago):'',
+        fecha_pago:fechaPagoISO?_dateFromISO(fechaPagoISO):'',
         plazo_dias:plazoDias, fecha_vto:fechaVto,
-        importe, estado, pendiente:importe, notas
+        importe, estado, pendiente, notas
       };
     }).filter(r=>r.proveedor);
 
