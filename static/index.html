@@ -428,7 +428,7 @@ async function loadSidebar(){
         <span class="sb-cuenta-amt${val<0?' neg':''}">${fmt(val)}</span>
       </div>`).join('');
     el.innerHTML=`<div class="sb-cuentas-title">Cuentas</div>${rows||'<div class="sb-cuenta-row"><span class="sb-cuenta-name" style="color:rgba(255,255,255,.4)">Sin datos</span></div>'}`;
-    document.getElementById('sb-updated').textContent='Actualizado: '+new Date().toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'});
+    const _now=new Date(); document.getElementById('sb-updated').textContent='Actualizado: '+String(_now.getHours()).padStart(2,'0')+':'+String(_now.getMinutes()).padStart(2,'0');
   }catch(e){}
 }
 
@@ -582,7 +582,7 @@ pages.dashboard=async()=>{
     responsive:true,maintainAspectRatio:false,
     interaction:{mode:'index',intersect:false},
     plugins:{
-      legend:{display:false},
+      legend:{display:true,position:'bottom',labels:{font:{size:10},padding:8,boxWidth:12}},
       tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(c.raw)}}
     },
     scales:{
@@ -726,7 +726,7 @@ function _initTesCharts(){
   // Confirming: nuevas aperturas (by fecha_pago) vs vencimientos (by fecha_vto)
   const confNuevas=fc.map(w=>{
     const wEnd=new Date(w.semana+'T00:00:00'); wEnd.setDate(wEnd.getDate()+6);
-    const wEndISO=wEnd.toISOString().slice(0,10);
+    const wEndISO=`${wEnd.getFullYear()}-${String(wEnd.getMonth()+1).padStart(2,'0')}-${String(wEnd.getDate()).padStart(2,'0')}`;
     return _confData.filter(r=>r.estado!=='Cobrado').reduce((s,r)=>{
       const f=_dateToISO(r.fecha_pago);
       return (f&&f>=w.semana&&f<=wEndISO)?s+(+r.importe||0):s;
@@ -839,7 +839,7 @@ async function importARFromFile(input){
       const cat       = String(r['Categoría']||'Otros').trim();
       const pctIvaStr = String(r['% IVA']||'21%').replace('%','').trim();
       const pctIva    = parseFloat(pctIvaStr)||21;
-      const fechaFact = _parseDateFromXLS(String(r['Fecha Factura (DD/MM/AA)']||''));
+      const fechaFact = _dateToISO(String(r['Fecha Factura (DD/MM/AA)']||''));
       const diasVto   = String(r['Días Vto']||'60').trim();
       const base      = parseFloat(String(r['Base Imponible (sin IVA)']||'0').replace(',','.'))||0;
       const cobrado   = parseFloat(String(r['Ya Cobrado']||'0').replace(',','.'))||0;
@@ -874,19 +874,6 @@ async function importARFromFile(input){
 }
 
 // Convierte una fecha de Excel al formato YYYY-MM-DD (ISO) para comparar/calcular
-function _parseDateFromXLS(s){
-  if(!s) return '';
-  s=s.trim();
-  // DD/MM/YYYY o DD/MM/YY
-  const p=s.split('/');
-  if(p.length===3){
-    const yr=p[2].length===2?'20'+p[2]:p[2];
-    return `${yr}-${p[1].padStart(2,'0')}-${p[0].padStart(2,'0')}`;
-  }
-  // YYYY-MM-DD
-  if(/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-  return '';
-}
 
 function renderARTab(){
   const pend=_arData.filter(r=>['Pendiente','Parcialmente cobrado'].includes(r.estado));
@@ -1510,7 +1497,7 @@ function renderFinanciacion(){
 }
 
 function openEditSaldo(cuenta, curSaldo){
-  const today=new Date().toISOString().slice(0,10);
+  const _t=new Date(); const today=`${_t.getFullYear()}-${String(_t.getMonth()+1).padStart(2,'0')}-${String(_t.getDate()).padStart(2,'0')}`;
   openModal(`Actualizar saldo · ${cuenta}`,`<form onsubmit="submitSaldo(event,'${cuenta}')">
     <div class="form-row">
       <div class="form-group"><label class="form-label">Fecha *</label><input class="form-input" type="date" name="fecha" value="${today}" required></div>
@@ -1652,7 +1639,7 @@ function renderIva(){
     <div class="card iva-hero">
       <div>
         <div class="iva-hero-label">${heroLabel} · mes en curso</div>
-        <div class="iva-hero-amount ${heroCuota>0?'pagar':'devolver'}">${fmt(Math.abs(heroCuota))}</div>
+        <div class="iva-hero-amount ${heroCuota>0?'pagar':heroCuota<0?'devolver':''}">${fmt(Math.abs(heroCuota))}</div>
         <div class="iva-hero-detail" style="margin-top:4px">
           ${heroCuota>0
             ?`A ingresar en Hacienda &nbsp;·&nbsp; Fecha límite: <strong>${heroVto}</strong>`
@@ -1767,18 +1754,7 @@ async function saveIvaAjuste(e, mes, ajId){
   }catch(err){ alert('Error al guardar: '+err.message); }
 }
 
-function openIvaAjusteForm(){
-  const curMonth=new Date().toISOString().slice(0,7);
-  openModal('Añadir ajuste manual IVA',`
-    <div class="form-grid">
-      <div class="form-group"><label>Mes</label><input type="month" id="f-aj-mes" class="form-input" value="${curMonth}"></div>
-      <div class="form-group"><label>Concepto</label><input type="text" id="f-aj-concepto" class="form-input" placeholder="Ej: Corrección declaración T1"></div>
-      <div class="form-group"><label>Ajuste IVA cobros (€)</label><input type="number" id="f-aj-cobros" class="form-input" placeholder="0" step="0.01"></div>
-      <div class="form-group"><label>Ajuste IVA pagos (€)</label><input type="number" id="f-aj-pagos" class="form-input" placeholder="0" step="0.01"></div>
-      <div class="form-group" style="grid-column:1/-1"><label>Notas</label><input type="text" id="f-aj-notas" class="form-input" placeholder="Opcional"></div>
-    </div>
-    <div style="text-align:right;margin-top:16px"><button class="btn btn-primary" onclick="submitIvaAjuste()">Guardar</button></div>`);
-}
+
 async function submitIvaAjuste(){
   const mes=document.getElementById('f-aj-mes').value;
   const concepto=document.getElementById('f-aj-concepto').value;
@@ -1830,7 +1806,7 @@ function _cascadeSim(fc, ivaByWeek, confPend, confLimit, bankTotal, extraByWeek=
   return fc.map(w=>{
     const wDate=new Date(w.semana+'T00:00:00');
     const wEnd=new Date(wDate); wEnd.setDate(wEnd.getDate()+6);
-    const wEndStr=wEnd.toISOString().slice(0,10);
+    const wEndStr=`${wEnd.getFullYear()}-${String(wEnd.getMonth()+1).padStart(2,'0')}-${String(wEnd.getDate()).padStart(2,'0')}`;
     const confVenc=confPend.filter(r=>r.fecha_vto>=w.semana&&r.fecha_vto<=wEndStr)
                            .reduce((s,r)=>s+(+r.pendiente||0),0);
     const arAmt =(w.ingresos||0)+(extraByWeek[w.semana]||0);
@@ -2074,7 +2050,7 @@ function renderEscenarios(){
           }}},
         scales:{
           y:{stacked:true,ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
-          x:{grid:{display:false},ticks:{font:{size:10},maxRotation:45,minRotation:30}}
+          x:{grid:{display:false},ticks:{font:{size:10},maxRotation:45,minRotation:30,maxTicksLimit:8}}
         }}});
     _extraCharts.push(ch);
   }
@@ -2100,7 +2076,7 @@ function renderEscenarios(){
           tooltip:{callbacks:{label:c=>c.dataset.label+': '+fmt(Math.abs(c.raw))}}},
         scales:{
           y:{ticks:{callback:v=>fmt(Math.abs(v)),font:{size:9}},grid:{color:'#f3f4f6'}},
-          x:{grid:{display:false},ticks:{font:{size:9}}}
+          x:{grid:{display:false},ticks:{font:{size:9},maxRotation:45,minRotation:30,maxTicksLimit:6}}
         }}});
     _extraCharts.push(ch);
   });
@@ -2190,7 +2166,7 @@ function downloadPlantillaProyecto(){
   const headers=[''];
   for(let i=0;i<12;i++){
     const d=new Date(today); d.setDate(d.getDate()+i*7);
-    headers.push(d.toISOString().slice(0,10));
+    headers.push(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`);
   }
   const wsData=[
     headers,
@@ -2330,7 +2306,7 @@ pages.manual=()=>{
       h3('Tesorería')+
       p('Registro detallado de todas las operaciones, dividido en tres pestañas:')+
       ul(['<b>Cobros (AR):</b> facturas emitidas a clientes, con fecha de cobro prevista e importe de IVA.','<b>Pagos (AP):</b> facturas recibidas de proveedores, con fecha de pago prevista, arancel si aplica e IVA.','<b>Confirming:</b> facturas de proveedor financiadas a través de la línea de confirming de Bankinter, con fecha de disposición y fecha de vencimiento.'])+
-      p('Incluye además el gráfico de confirming disponible proyectado y el gráfico de disponibilidad total (caja + confirming).')+
+      p('Los gráficos de confirming disponible proyectado y de disponibilidad total (caja + confirming) se encuentran en el Dashboard.')+
       h3('Financiación')+
       p('Gestión de los instrumentos financieros, en dos bloques:')+
       ul(['<b>Cuentas bancarias:</b> saldo actual por cuenta (Sabadell, Bankinter 1, Bankinter 2) y saldo total. Permite actualizar manualmente el saldo de cada cuenta.','<b>Confirming:</b> KPIs del límite (límite total, dispuesto, disponible y % de utilización), gráfico de vencimientos semanales, gráfico de disponible proyectado y tabla de próximos vencimientos.'])+

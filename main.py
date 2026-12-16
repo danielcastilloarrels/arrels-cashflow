@@ -22,6 +22,9 @@ from fastapi.middleware.cors import CORSMiddleware
 # ── AUTH CONFIG ───────────────────────────────────────────────────────────────
 _LOGIN_PASSWORD = os.environ.get("LOGIN_PASSWORD", "")
 _SECRET_KEY     = os.environ.get("SECRET_KEY", "arrels-cf-secret-key-2024")
+_DEFAULT_SECRET = "arrels-cf-secret-key-2024"
+if _LOGIN_PASSWORD and _SECRET_KEY == _DEFAULT_SECRET:
+    logger.warning("⚠️  SECRET_KEY usa el valor por defecto — define la variable de entorno SECRET_KEY en Render para mayor seguridad.")
 
 def _make_token(pw: str) -> str:
     return _hmac.new(_SECRET_KEY.encode(), pw.encode(), hashlib.sha256).hexdigest()
@@ -59,9 +62,10 @@ app = FastAPI(title="ARRELS Cash Flow", docs_url=None, redoc_url=None, lifespan=
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
+    allow_origins=["https://arrels-cashflow.onrender.com"],
+    allow_methods=["GET","POST","PUT","DELETE"],
     allow_headers=["*"],
+    allow_credentials=True,
 )
 
 # ── AUTH MIDDLEWARE ───────────────────────────────────────────────────────────
