@@ -2248,10 +2248,8 @@ function renderEscenarios(){
       let d=new Date(fc[fc.length-1].semana+'T00:00:00');
       while(true){
         d.setDate(d.getDate()+7);
-        const iso=d.toISOString().slice(0,10);
-        const dd=String(d.getDate()).padStart(2,'0');
-        const mmm=String(d.getMonth()+1).padStart(2,'0');
-        fc.push({semana:iso,label:`${dd}/${mmm}`,ingresos:0,pagos:0,neto:0});
+        const iso=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+        fc.push({semana:iso,label:_weekLabel(iso),ingresos:0,pagos:0,neto:0});
         if(iso>=latestProj) break;
       }
     }
