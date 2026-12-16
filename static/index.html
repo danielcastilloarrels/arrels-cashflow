@@ -1464,7 +1464,7 @@ function renderFinanciacion(){
 
   const sharedScales={
     y:{ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
-    x:{grid:{display:false},ticks:{font:{size:10},maxRotation:45,minRotation:30}}
+    x:{grid:{display:false},ticks:{font:{size:10},maxRotation:45,minRotation:30,maxTicksLimit:8}}
   };
 
   // Gráfico 1: Vencimientos por semana
