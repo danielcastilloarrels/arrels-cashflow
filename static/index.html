@@ -443,6 +443,13 @@ function navigate(page){
 }
 
 // ── GLOBAL HELPERS ────────────────────────────────────────────────────────────
+// Programa un vencimiento de confirming 150 días después de la semana ISO dada
+function _addProjMaturity(map, weekISO, amount){
+  if(!amount||amount<=0) return;
+  const d=new Date(weekISO+'T00:00:00'); d.setDate(d.getDate()+150);
+  const wk=_weekOf(`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`);
+  map[wk]=(map[wk]||0)+amount;
+}
 function _weekOf(isoDate){
   if(!isoDate) return '';
   const d=new Date(isoDate+'T00:00:00');
@@ -518,6 +525,7 @@ function _renderDashboard(){
   });
 
   // ── Simulación semanal (cascada confirming → caja → socios) ───────────────
+  const projConf={}; // vencimientos proyectados de disposiciones futuras (a 150 días)
   let cash=bankTotal, enUso=confEnUso;
   const simData=fc.map(w=>{
     const confDispIni=Math.round(confLimit-enUso);
@@ -525,20 +533,26 @@ function _renderDashboard(){
     // AR cobros → caja
     const arAmt=w.ingresos||0;
     cash+=arAmt;
-    // Vencimientos confirming → caja paga al banco, confirming queda libre
+    // Vencimientos confirming registrados → caja paga al banco, confirming queda libre
     const confVenc=w.confirming||0;
     enUso=Math.max(0,enUso-confVenc);
     cash-=confVenc;
+    // Vencimientos confirming proyectados (de disposiciones futuras simuladas)
+    const projVenc=projConf[w.semana]||0;
+    enUso=Math.max(0,enUso-projVenc);
+    cash-=projVenc;
     // AP → confirming primero, luego caja
     const apAmt=w.pagos||0;
     const sp1=Math.max(0,confLimit-enUso);
     const apConf=Math.min(apAmt,sp1); enUso+=apConf; cash-=(apAmt-apConf);
+    if(apConf>0) _addProjMaturity(projConf,w.semana,apConf);
     // IVA → si positivo: pago (cascada confirming→caja); si negativo: devolución Hacienda→caja directa
     const ivaAmt=ivaByWeek[w.semana]||0;
     let ivaConf=0, ivaRefund=0;
     if(ivaAmt>0){
       const sp2=Math.max(0,confLimit-enUso);
       ivaConf=Math.min(ivaAmt,sp2); enUso+=ivaConf; cash-=(ivaAmt-ivaConf);
+      if(ivaConf>0) _addProjMaturity(projConf,w.semana,ivaConf);
     } else if(ivaAmt<0){
       ivaRefund=-ivaAmt; cash+=ivaRefund;
     }
@@ -546,11 +560,11 @@ function _renderDashboard(){
     const socios=Math.max(0,-cash); cash=Math.max(0,cash);
     return{
       label:w.label,
-      confDispIni, confVencimientos:Math.round(confVenc),
+      confDispIni, confVencimientos:Math.round(confVenc+projVenc),
       confDisposiciones:Math.round(apConf+ivaConf),
       confSaldoFinal:Math.round(confLimit-enUso),
       cashIni, cajaAR:Math.round(arAmt),
-      cajaConfVenc:Math.round(confVenc),
+      cajaConfVenc:Math.round(confVenc+projVenc),
       cajaDisp:Math.round((apAmt-apConf)+Math.max(0,ivaAmt-ivaConf)),
       cajaIvaRefund:Math.round(ivaRefund),
       cajaSocios:Math.round(socios),
@@ -1595,12 +1609,15 @@ let _cfgLimit=150000;
 pages.bancos=()=>navigate('financiacion'); // redirect legacy hash
 
 pages.financiacion=async()=>{
-  const [bankRes, confRes, cfgRes]=await Promise.all([
-    api.get('/api/bancos'), api.get('/api/conf'), api.get('/api/config')
+  const [bankRes, confRes, cfgRes, dashRes, ivaRes]=await Promise.all([
+    api.get('/api/bancos'), api.get('/api/conf'), api.get('/api/config'),
+    api.get('/api/dashboard'), api.get('/api/iva')
   ]);
   _bankData=bankRes.data; _bankMeta=bankRes.meta;
   _confData=confRes.data;
   _cfgLimit=+(cfgRes.confirming_limit||150000);
+  _dashFC=dashRes.forecast||[];
+  _ivaData=ivaRes.data||[];
   renderFinanciacion();
 };
 
@@ -1628,27 +1645,57 @@ function renderFinanciacion(){
   const utilPct=_cfgLimit>0?Math.round(enUso/_cfgLimit*100):0;
   const utilColor=utilPct>90?'var(--red)':utilPct>70?'var(--amber)':'var(--blue)';
 
-  // Vencimientos de confirming agrupados por semana (próximas 16 semanas)
+  // ── Simulación proyectada: disposiciones futuras → vencimientos a 150 días ──
+  const projConfFin={};
+  const simDispByWeek={};
+  if(_dashFC&&_dashFC.length){
+    const ivaByW={};
+    (_ivaData||[]).filter(x=>x.cuota!==0&&x.cuota!=null).forEach(x=>{
+      const iso=_dateToISO(x.vto_hacienda); if(!iso) return;
+      if(_ivaDesde&&x.mes<_ivaDesde) return;
+      const wk=_weekOf(iso); ivaByW[wk]=(ivaByW[wk]||0)+x.cuota;
+    });
+    let simEnUso=enUso;
+    _dashFC.forEach(w=>{
+      // Vencimientos proyectados (de disposiciones simuladas anteriores)
+      const pv=projConfFin[w.semana]||0; simEnUso=Math.max(0,simEnUso-pv);
+      // Vencimientos registrados
+      const wDate=new Date(w.semana+'T00:00:00');
+      const wEnd=new Date(wDate); wEnd.setDate(wEnd.getDate()+6);
+      const wEndStr=`${wEnd.getFullYear()}-${String(wEnd.getMonth()+1).padStart(2,'0')}-${String(wEnd.getDate()).padStart(2,'0')}`;
+      const cv=confPend.filter(r=>{const iso=_dateToISO(r.fecha_vto);return iso>=w.semana&&iso<=wEndStr;}).reduce((s,r)=>s+(+r.pendiente||0),0);
+      simEnUso=Math.max(0,simEnUso-cv);
+      // AP → confirming
+      const ap=w.pagos||0; const sp=Math.max(0,_cfgLimit-simEnUso);
+      const apConf=Math.min(ap,sp); simEnUso+=apConf;
+      if(apConf>0) _addProjMaturity(projConfFin,w.semana,apConf);
+      // IVA → confirming
+      const iva=ivaByW[w.semana]||0;
+      if(iva>0){const sp2=Math.max(0,_cfgLimit-simEnUso);const ic=Math.min(iva,sp2);simEnUso+=ic;if(ic>0)_addProjMaturity(projConfFin,w.semana,ic);}
+      simDispByWeek[w.semana]=Math.max(0,_cfgLimit-simEnUso);
+    });
+  }
+
+  // Vencimientos de confirming agrupados por semana (próximas 24 semanas)
   const vencWeeks=[];
   const today=new Date(); today.setHours(0,0,0,0);
   const dayOfWeek=today.getDay(); const diffToMon=dayOfWeek===0?-6:1-dayOfWeek;
   let weekStart=new Date(today); weekStart.setDate(weekStart.getDate()+diffToMon);
-  for(let w=0;w<16;w++){
+  for(let w=0;w<24;w++){
     const wEnd=new Date(weekStart); wEnd.setDate(wEnd.getDate()+6);
-    // Usar componentes locales para evitar desfase UTC+1/+2
     const y=weekStart.getFullYear(), mo=String(weekStart.getMonth()+1).padStart(2,'0');
     const dd=String(weekStart.getDate()).padStart(2,'0');
     const ye=wEnd.getFullYear(), moe=String(wEnd.getMonth()+1).padStart(2,'0');
     const dde=String(wEnd.getDate()).padStart(2,'0');
     const wIso=`${y}-${mo}-${dd}`;
     const wEndIso=`${ye}-${moe}-${dde}`;
-    // Número de semana ISO
     const t=new Date(weekStart); t.setDate(t.getDate()+3-(t.getDay()+6)%7);
     const y4=new Date(t.getFullYear(),0,4);
     const wkNum=1+Math.round(((t-y4)/864e5-3+(y4.getDay()+6)%7)/7);
     const amt=confPend.filter(r=>{ const iso=_dateToISO(r.fecha_vto); return iso>=wIso&&iso<=wEndIso; })
                       .reduce((s,r)=>s+(+r.pendiente||+r.importe||0),0);
-    vencWeeks.push({label:`S${wkNum} - ${dd}/${mo}`,iso:wIso,amt});
+    const projAmt=Math.round(projConfFin[wIso]||0);
+    vencWeeks.push({label:`S${wkNum} - ${dd}/${mo}`,iso:wIso,amt,projAmt});
     weekStart.setDate(weekStart.getDate()+7);
   }
 
@@ -1733,24 +1780,34 @@ function renderFinanciacion(){
     x:{grid:{display:false},ticks:{font:{size:10},maxRotation:45,minRotation:30,maxTicksLimit:8}}
   };
 
-  // Gráfico 1: Vencimientos por semana
+  // Gráfico 1: Vencimientos por semana — registrados (ámbar) + proyectados (ámbar claro)
   const vencCtx=document.getElementById('chart-fin-venc');
   if(vencCtx){
     _extraCharts.push(new Chart(vencCtx.getContext('2d'),{type:'bar',
-      data:{labels:vencWeeks.map(w=>w.label),datasets:[{
-        label:'Vencimiento',data:vencWeeks.map(w=>w.amt),
-        backgroundColor:vencWeeks.map(w=>w.amt>0?'rgba(217,119,6,0.75)':'rgba(203,213,225,0.3)'),
-        borderRadius:4}]},
+      data:{labels:vencWeeks.map(w=>w.label),datasets:[
+        {label:'Registrado',data:vencWeeks.map(w=>w.amt),
+          backgroundColor:'rgba(217,119,6,0.80)',borderRadius:3,stack:'venc'},
+        {label:'Proyectado (forecast)',data:vencWeeks.map(w=>w.projAmt),
+          backgroundColor:'rgba(217,119,6,0.28)',borderRadius:3,stack:'venc'}
+      ]},
       options:{responsive:true,maintainAspectRatio:false,
-        plugins:{legend:{display:false},tooltip:{callbacks:{label:c=>fmt(c.raw)}}},
-        scales:sharedScales}}));
+        plugins:{
+          legend:{display:true,position:'bottom',labels:{boxWidth:10,font:{size:10},padding:8}},
+          tooltip:{callbacks:{
+            label:c=>c.dataset.label+': '+fmt(c.raw),
+            footer:items=>'Total: '+fmt(items.reduce((s,i)=>s+i.raw,0))
+          }}
+        },
+        scales:{
+          y:{stacked:true,ticks:{callback:v=>fmt(v),font:{size:10}},grid:{color:'#f3f4f6'}},
+          x:{stacked:true,grid:{display:false},ticks:{font:{size:10},maxRotation:45,minRotation:30,maxTicksLimit:12}}
+        }}}));
   }
 
-  // Gráfico 2: Confirming disponible proyectado (confDisp sube a medida que vencen)
+  // Gráfico 2: Confirming disponible proyectado (calculado desde simulación completa)
   const confDispCtx=document.getElementById('chart-fin-confdisp');
   if(confDispCtx){
-    let runDisp=confDisp;
-    const dispData=vencWeeks.map(w=>{ runDisp+=w.amt; return Math.min(runDisp,_cfgLimit); });
+    const dispData=vencWeeks.map(w=>simDispByWeek[w.iso]!==undefined?simDispByWeek[w.iso]:confDisp);
     _extraCharts.push(new Chart(confDispCtx.getContext('2d'),{type:'line',
       data:{labels:vencWeeks.map(w=>w.label),datasets:[
         {label:'Confirming disponible',data:dispData,
@@ -2070,31 +2127,39 @@ pages.escenarios=async()=>{
   renderEscenarios();
 };
 
-// Cascada confirming→caja para 14 semanas.
+// Cascada confirming→caja para 24 semanas.
 // extraByWeek: neto semanal adicional de proyectos seleccionados (+ entrada / - salida de caja)
 function _cascadeSim(fc, ivaByWeek, confPend, confLimit, bankTotal, extraByWeek={}){
   let cash=bankTotal;
   let enUso=confPend.reduce((s,r)=>s+(+r.importe||0),0);
+  const projConf={}; // vencimientos proyectados a 150 días de disposiciones simuladas
   return fc.map(w=>{
     const wDate=new Date(w.semana+'T00:00:00');
     const wEnd=new Date(wDate); wEnd.setDate(wEnd.getDate()+6);
     const wEndStr=`${wEnd.getFullYear()}-${String(wEnd.getMonth()+1).padStart(2,'0')}-${String(wEnd.getDate()).padStart(2,'0')}`;
+    // Vencimientos registrados en confPend
     const confVenc=confPend.filter(r=>{ const iso=_dateToISO(r.fecha_vto); return iso>=w.semana&&iso<=wEndStr; })
                            .reduce((s,r)=>s+(+r.pendiente||0),0);
+    // Vencimientos proyectados de disposiciones futuras simuladas
+    const projVenc=projConf[w.semana]||0;
     const arAmt =(w.ingresos||0)+(extraByWeek[w.semana]||0);
     const apAmt = w.pagos||0;
     const ivaAmt= ivaByWeek[w.semana]||0;
     // AR cobros + extras → caja
     cash+=arAmt;
-    // Confirming vencimientos → libera límite, paga caja
+    // Confirming vencimientos registrados → libera límite, paga caja
     enUso=Math.max(0,enUso-confVenc); cash-=confVenc;
+    // Confirming vencimientos proyectados → libera límite, paga caja
+    enUso=Math.max(0,enUso-projVenc); cash-=projVenc;
     // AP → confirming primero, luego caja
     const sp1=Math.max(0,confLimit-enUso);
     const apConf=Math.min(apAmt,sp1); enUso+=apConf; cash-=(apAmt-apConf);
+    if(apConf>0) _addProjMaturity(projConf,w.semana,apConf);
     // IVA → si positivo: pago (cascada confirming→caja); si negativo: devolución Hacienda→caja directa
     if(ivaAmt>0){
       const sp2=Math.max(0,confLimit-enUso);
       const ivaConf=Math.min(ivaAmt,sp2); enUso+=ivaConf; cash-=(ivaAmt-ivaConf);
+      if(ivaConf>0) _addProjMaturity(projConf,w.semana,ivaConf);
     } else if(ivaAmt<0){
       cash+=(-ivaAmt);
     }
@@ -2574,7 +2639,7 @@ pages.manual=()=>{
     ${s('Guía de páginas',
       p('La aplicación tiene cinco páginas accesibles desde el menú lateral.')+
       h3('Dashboard')+
-      p('Visión general del estado financiero de la semana. Muestra tres KPIs clave (posición de caja, confirming disponible y disponibilidad total), el flujo en cascada que explica cómo se atienden los pagos cada semana, y tres gráficos de previsión a 14 semanas. Es la página de partida para los socios.')+
+      p('Visión general del estado financiero de la semana. Muestra tres KPIs clave (posición de caja, confirming disponible y disponibilidad total), el flujo en cascada que explica cómo se atienden los pagos cada semana, y tres gráficos de previsión a 24 semanas. Es la página de partida para los socios.')+
       h3('Tesorería')+
       p('Registro detallado de todas las operaciones, dividido en tres pestañas:')+
       ul(['<b>Cobros (AR):</b> facturas emitidas a clientes, con fecha de cobro prevista e importe de IVA.','<b>Pagos (AP):</b> facturas recibidas de proveedores, con fecha de pago prevista, arancel si aplica e IVA.','<b>Confirming:</b> facturas de proveedor financiadas a través de la línea de confirming de Bankinter, con fecha de disposición y fecha de vencimiento.'])+

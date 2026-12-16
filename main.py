@@ -141,7 +141,7 @@ async def dashboard():
     ap    = load_ap()
     conf  = load_conf()
     bank  = load_bank()
-    fc    = compute_forecast(weeks=14)
+    fc    = compute_forecast(weeks=24)
 
     # Posición bancaria — último saldo registrado por cuenta (no suma de filas)
     bank_total = 0.0
