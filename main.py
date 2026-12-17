@@ -49,16 +49,16 @@ from utils.data import (
 logger = logging.getLogger("arrels")
 
 async def _db_keepalive():
-    """Pinga la BD cada 4 minutos para evitar que Neon la suspenda."""
+    """Pinga la BD al arrancar y luego cada 4 minutos para evitar que Neon la suspenda."""
     from utils.data import _db
     while True:
-        await asyncio.sleep(240)  # 4 minutos
         try:
             with _db():  # _db() ya hace SELECT 1 internamente al conectar
                 pass
-            logger.debug("DB keep-alive OK")
+            logger.info("DB keep-alive OK")
         except Exception as e:
             logger.warning("DB keep-alive error: %s", e)
+        await asyncio.sleep(240)  # 4 minutos
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
