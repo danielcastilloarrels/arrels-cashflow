@@ -4,6 +4,7 @@ FastAPI backend: sirve la SPA y expone endpoints JSON.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac as _hmac
 import logging
@@ -47,6 +48,18 @@ from utils.data import (
 
 logger = logging.getLogger("arrels")
 
+async def _db_keepalive():
+    """Pinga la BD cada 4 minutos para evitar que Neon la suspenda."""
+    from utils.data import _db
+    while True:
+        await asyncio.sleep(240)  # 4 minutos
+        try:
+            with _db():  # _db() ya hace SELECT 1 internamente al conectar
+                pass
+            logger.debug("DB keep-alive OK")
+        except Exception as e:
+            logger.warning("DB keep-alive error: %s", e)
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     try:
@@ -56,6 +69,7 @@ async def lifespan(app: FastAPI):
             logger.warning("⚠️  SECRET_KEY usa el valor por defecto — define SECRET_KEY en Render para mayor seguridad.")
     except Exception as e:
         logger.error("Error inicializando DB: %s", e)
+    asyncio.create_task(_db_keepalive())
     yield
 
 app = FastAPI(title="ARRELS Cash Flow", docs_url=None, redoc_url=None, lifespan=lifespan)
