@@ -2693,6 +2693,7 @@ pages.manual=()=>{
       ul(['<b>Cuentas bancarias:</b> saldo actual por cuenta (Sabadell, Bankinter 1, Bankinter 2) y saldo total. Permite actualizar manualmente el saldo de cada cuenta.','<b>Confirming:</b> KPIs del límite (límite total, dispuesto, disponible y % de utilización), gráfico de vencimientos semanales, gráfico de disponible proyectado y tabla de próximos vencimientos.'])+
       h3('IVA')+
       p('Resumen mensual del IVA devengado. Para cada mes muestra el IVA repercutido (cobros), el IVA soportado (pagos), la cuota neta a pagar o a favor, y la fecha límite de liquidación a Hacienda.')+
+      p('<b>⚠️ Ajuste del cash flow:</b> el filtro <i>"Mostrar desde"</i> de la página IVA controla a partir de qué mes el IVA tiene impacto en el cash flow del Dashboard y los Escenarios. Cada vez que se abre la aplicación, conviene verificar que este filtro apunta al mes correcto (normalmente el mes en curso o el siguiente vencimiento de Hacienda). Los meses anteriores al filtro no se incluyen en la previsión de pagos.')+
       h3('Escenarios')+
       p('Simulador de proyectos especiales. Permite crear proyectos con sus flujos de ingresos y gastos semana a semana, activarlos o desactivarlos, y ver en tiempo real el impacto sobre la disponibilidad total frente a la posición base.')
     )}
@@ -2706,7 +2707,7 @@ pages.manual=()=>{
         '<b>Registrar disposiciones de confirming</b> — Tesorería → Confirming → + Nuevo apunte. Campos: proveedor, referencia, importe (base + IVA), fecha disposición, fecha vencimiento. Al pagar a Bankinter, cambiar estado a <i>Pagado</i>.',
         '<b>Actualizar estados de facturas pendientes</b> — Revisar pendientes en Cobros y Pagos. Cambiar a <i>Cobrada</i> o <i>Pagada</i> consultando el extracto.',
         '<b>Revisar el Dashboard</b> — Verificar coherencia de KPIs y que no hay semanas en rojo en las próximas 4 semanas. Compartir captura con socios si hay situación de atención.',
-        '<b>Revisar vencimientos de IVA</b> — IVA → comprobar si hay liquidación con fecha límite en las próximas 4 semanas. Avisar a socios con antelación suficiente.'
+        '<b>Revisar vencimientos de IVA</b> — IVA → comprobar si hay liquidación con fecha límite en las próximas 4 semanas. Avisar a socios con antelación suficiente. <b>Importante:</b> ajustar el filtro <i>"Mostrar desde"</i> al mes que corresponda para que el impacto del IVA quede correctamente reflejado en el cash flow del Dashboard.'
       ])
     )}
 
