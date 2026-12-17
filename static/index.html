@@ -6,7 +6,7 @@
 <title>ARRELS · Cash Flow</title>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<!-- XLSX se carga bajo demanda (lazy) al primer uso de importar/exportar -->
 <style>
 /* ── RESET & BASE ─────────────────────────────────────────────────────────── */
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
@@ -363,8 +363,22 @@ const isVencido = (fechaStr, estado) => {
   return new Date(iso+'T00:00:00') < new Date();
 };
 
+// ── XLSX LAZY LOADER ─────────────────────────────────────────────────────────
+let _xlsxReady = typeof XLSX !== 'undefined';
+function _ensureXLSX(){
+  if(_xlsxReady) return Promise.resolve();
+  return new Promise((resolve, reject)=>{
+    const s=document.createElement('script');
+    s.src='https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+    s.onload=()=>{ _xlsxReady=true; resolve(); };
+    s.onerror=()=>reject(new Error('No se pudo cargar XLSX'));
+    document.head.appendChild(s);
+  });
+}
+
 // ── XLS DOWNLOAD ─────────────────────────────────────────────────────────────
-function downloadXLS(data, filename) {
+async function downloadXLS(data, filename) {
+  await _ensureXLSX();
   const ws = XLSX.utils.json_to_sheet(data);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Datos');
@@ -915,7 +929,8 @@ function sortAR(col){
   applyARF();
 }
 // ── AR PLANTILLA / IMPORT ─────────────────────────────────────────────────────
-function downloadARTemplate(){
+async function downloadARTemplate(){
+  await _ensureXLSX();
   const templateRow = {
     'Cliente':'','Nº Factura':'','Categoría':'','% IVA':'21%',
     'Fecha Factura (DD/MM/AA)':'','Días Vto':'60','Base Imponible (sin IVA)':0,
@@ -933,6 +948,7 @@ async function importARFromFile(input){
   const file=input.files[0]; if(!file) return;
   input.value=''; // reset para poder reimportar el mismo fichero
   try{
+    await _ensureXLSX();
     const buf=await file.arrayBuffer();
     const wb=XLSX.read(buf,{type:'array'});
     const ws=wb.Sheets[wb.SheetNames[0]];
@@ -981,7 +997,8 @@ async function importARFromFile(input){
 }
 
 // ── AP PLANTILLA / IMPORT ─────────────────────────────────────────────────────
-function downloadAPTemplate(){
+async function downloadAPTemplate(){
+  await _ensureXLSX();
   const templateRow = {
     'Proveedor':'','Nº Factura':'','Categoría':'','% IVA':'21%',
     'Fecha Factura (DD/MM/AA)':'','Días Vto':'60','Base Imponible (sin IVA)':0,
@@ -999,6 +1016,7 @@ async function importAPFromFile(input){
   const file=input.files[0]; if(!file) return;
   input.value='';
   try{
+    await _ensureXLSX();
     const buf=await file.arrayBuffer();
     // cellDates:true → las fechas de Excel llegan como objetos Date de JS (sin ambigüedad de locale)
     const wb=XLSX.read(buf,{type:'array',cellDates:true});
@@ -1084,7 +1102,8 @@ async function importAPFromFile(input){
 }
 
 // ── CONFIRMING PLANTILLA / IMPORT ─────────────────────────────────────────────
-function downloadConfTemplate(){
+async function downloadConfTemplate(){
+  await _ensureXLSX();
   const templateRow = {
     'Proveedor':'','Nº Factura':'','Fecha pago (DD/MM/AAAA)':'','Plazo (días)':'90',
     'Importe (€)':0,'Estado':'Pendiente','Notas':''
@@ -1100,6 +1119,7 @@ async function importConfFromFile(input){
   const file=input.files[0]; if(!file) return;
   input.value='';
   try{
+    await _ensureXLSX();
     const buf=await file.arrayBuffer();
     const wb=XLSX.read(buf,{type:'array',cellDates:true});
     const ws=wb.Sheets[wb.SheetNames[0]];
@@ -2518,7 +2538,8 @@ async function deleteFlujo(id){
 }
 
 // ── IMPORTAR PROYECTO DESDE EXCEL ────────────────────────────────────────────
-function downloadPlantillaProyecto(){
+async function downloadPlantillaProyecto(){
+  await _ensureXLSX();
   // Generate next 12 Mondays as column headers
   const today=new Date(); const day=today.getDay(); const diff=day===0?-6:1-day;
   today.setDate(today.getDate()+diff);
@@ -2584,8 +2605,9 @@ function openImportProyecto(){
 
 let _projXlsData=[]; // parsed flujos waiting to be saved
 
-function previewProyectoExcel(input){
+async function previewProyectoExcel(input){
   const file=input.files[0]; if(!file) return;
+  await _ensureXLSX();
   const reader=new FileReader();
   reader.onload=e=>{
     try{
