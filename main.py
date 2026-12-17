@@ -74,9 +74,11 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="ARRELS Cash Flow", docs_url=None, redoc_url=None, lifespan=lifespan)
 
+_ALLOWED_ORIGIN = os.environ.get("ALLOWED_ORIGIN", "https://arrels-cashflow.fly.dev")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["https://arrels-cashflow.onrender.com"],
+    allow_origins=[_ALLOWED_ORIGIN],
     allow_methods=["GET","POST","PUT","DELETE"],
     allow_headers=["*"],
     allow_credentials=True,
