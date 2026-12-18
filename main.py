@@ -137,6 +137,14 @@ async def index():
         headers={"Cache-Control": "no-cache, no-store, must-revalidate", "Pragma": "no-cache"},
     )
 
+@app.get("/manifest.json")
+async def manifest():
+    return FileResponse(
+        str(static_dir / "manifest.json"),
+        media_type="application/manifest+json",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
 # ── HELPERS ───────────────────────────────────────────────────────────────────
 _CACHE_HEADERS = {"Cache-Control": "no-store"}
 
