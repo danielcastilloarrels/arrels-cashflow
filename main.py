@@ -43,7 +43,7 @@ from utils.data import (
     load_config, save_config,
     save_ar, save_ap, save_conf, save_bank, save_proj, save_flows, save_iva_ajustes,
     add_ar_row, add_ap_row, add_conf_row, add_bank_row, add_proj_row, add_flow_row, add_iva_ajuste_row,
-    compute_forecast, _parse_date, _next_id, AR_COLS, AP_COLS, CONF_COLS,
+    compute_forecast, _parse_date, _next_id, AR_COLS, AP_COLS, CONF_COLS, _NUMERIC,
 )
 
 logger = logging.getLogger("arrels")
@@ -59,6 +59,17 @@ async def _db_keepalive():
         except Exception as e:
             logger.warning("DB keep-alive error: %s", e)
         await asyncio.sleep(240)  # 4 minutos
+
+def _coerce(col: str, v):
+    """Coerciona un valor al tipo correcto antes de asignarlo a un DataFrame."""
+    if col in _NUMERIC:
+        if v is None or v == "":
+            return 0.0
+        try:
+            return float(v)
+        except (ValueError, TypeError):
+            return 0.0
+    return v
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -264,7 +275,7 @@ async def put_ar(row_id: str, request: Request):
             raise HTTPException(404, "Row not found")
         for k, v in body.items():
             if k in df.columns:
-                df.at[idx[0], k] = v
+                df.at[idx[0], k] = _coerce(k, v)
         save_ar(df)
         return {"ok": True, "data": df_to_records(df)}
     except HTTPException:
@@ -357,7 +368,7 @@ async def put_ap(row_id: str, request: Request):
             raise HTTPException(404, "Row not found")
         for k, v in body.items():
             if k in df.columns:
-                df.at[idx[0], k] = v
+                df.at[idx[0], k] = _coerce(k, v)
         save_ap(df)
         return {"ok": True, "data": df_to_records(df)}
     except HTTPException:
@@ -433,7 +444,7 @@ async def put_conf(row_id: str, request: Request):
             raise HTTPException(404, "Row not found")
         for k, v in body.items():
             if k in df.columns:
-                df.at[idx[0], k] = v
+                df.at[idx[0], k] = _coerce(k, v)
         save_conf(df)
         return {"ok": True, "data": df_to_records(df)}
     except HTTPException:
@@ -647,7 +658,7 @@ async def put_iva_ajuste(row_id: str, request: Request):
             raise HTTPException(404, "Row not found")
         for k, v in body.items():
             if k in df.columns:
-                df.at[idx[0], k] = v
+                df.at[idx[0], k] = _coerce(k, v)
         save_iva_ajustes(df)
         return {"ok": True, "data": df_to_records(df)}
     except HTTPException:
