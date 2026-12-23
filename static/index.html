@@ -604,7 +604,14 @@ function _renderDashboard(){
   });
 
   // ── HTML ─────────────────────────────────────────────────────────────────
-  const al=_dashRawAlerts||{cobros_vencidos:{count:0,amount:0},pagos_vencidos:{count:0,amount:0},confirming:{count:0,amount:0}};
+  const al=_dashRawAlerts||{cobros_vencidos:{count:0,amount:0},pagos_vencidos:{count:0,amount:0},confirming:{count:0,amount:0},caja_insuficiente:null};
+  const cajaBaja=al.caja_insuficiente;
+  const cajaBajaCard=cajaBaja?`
+      <div class="alert-card danger" style="border-top:3px solid var(--red)">
+        <div class="alert-count" style="font-size:20px">⚠</div>
+        <div class="alert-label">Caja insuficiente proyectada</div>
+        <div class="alert-amount">${cajaBaja.semana}: déficit ${fmt(cajaBaja.deficit)}</div>
+      </div>`:'';
   const alertSection=`
     <div class="alert-section-label">Alertas que requieren acción</div>
     <div class="alert-row">
@@ -623,6 +630,7 @@ function _renderDashboard(){
         <div class="alert-label">Confirming vence esta semana</div>
         <div class="alert-amount">${fmt(al.confirming.amount)}</div>
       </div>
+      ${cajaBajaCard}
     </div>`;
 
   const html=`
@@ -653,18 +661,30 @@ function _renderDashboard(){
 
     <div class="card" style="padding:16px 20px;margin-bottom:16px;border-left:3px solid var(--blue)">
       <div class="section-title" style="margin-bottom:10px">Flujo de caja — cómo se atienden los pagos</div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;font-size:12px;color:#374151;line-height:1.75">
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:16px;font-size:12px;color:#374151;line-height:1.75">
         <div>
-          <div style="font-weight:600;color:var(--blue);margin-bottom:4px">① Pagos AP + IVA a Hacienda</div>
-          <div>Primero con el <strong>confirming disponible</strong></div>
-          <div>Si confirming insuficiente → <strong>Caja</strong></div>
-          <div>Si caja insuficiente → <strong>Aportación socios</strong></div>
+          <div style="font-weight:600;color:var(--blue);margin-bottom:4px">① Pago Standard</div>
+          <div>Primero <strong>confirming</strong> disponible</div>
+          <div>Si insuficiente → <strong>Caja</strong></div>
+          <div>Si caja insuficiente → <strong>Socios</strong></div>
         </div>
         <div>
-          <div style="font-weight:600;color:var(--amber);margin-bottom:4px">② Vencimientos del confirming</div>
-          <div>Se pagan <em>exclusivamente</em> con <strong>Caja</strong></div>
-          <div>Si caja insuficiente → <strong>Aportación socios</strong></div>
-          <div style="margin-top:4px;font-size:11px;color:var(--gray)">Al pagar, el límite confirming queda liberado</div>
+          <div style="font-weight:600;color:var(--blue);margin-bottom:4px">② Pago SEPA</div>
+          <div>Siempre con <strong>Caja</strong></div>
+          <div>A la fecha de vencimiento</div>
+          <div>Si caja insuficiente → <strong>Socios</strong></div>
+        </div>
+        <div>
+          <div style="font-weight:600;color:var(--blue);margin-bottom:4px">③ Pago VISA</div>
+          <div>Siempre con <strong>Caja</strong></div>
+          <div>Día 5 del mes siguiente al vencimiento</div>
+          <div>Si caja insuficiente → <strong>Socios</strong></div>
+        </div>
+        <div>
+          <div style="font-weight:600;color:var(--amber);margin-bottom:4px">④ Vencimientos confirming</div>
+          <div>Siempre con <strong>Caja</strong></div>
+          <div>Si caja insuficiente → <strong>Socios</strong></div>
+          <div style="margin-top:4px;font-size:11px;color:var(--gray)">Libera el límite confirming</div>
         </div>
       </div>
     </div>
@@ -2728,7 +2748,7 @@ pages.manual=()=>{
         ${[
           ['Confirming','Línea de financiación de Bankinter que permite pagar a proveedores antes del vencimiento de la factura. Bankinter paga al proveedor en la fecha de disposición; ARRELS devuelve el importe en la fecha de vencimiento (normalmente 90-120 días después). El límite es el importe máximo que puede estar dispuesto simultáneamente.'],
           ['Confirming disponible','Diferencia entre el límite total y el importe actualmente dispuesto. Es el margen de financiación libre para nuevas operaciones.'],
-          ['Cascada de pagos','Orden en que la herramienta simula cómo se atienden los pagos cada semana: primero confirming disponible, luego caja, luego aportación de socios si fuera necesario. Los vencimientos de confirming se pagan siempre con caja.'],
+          ['Forma de pago AP','Cada factura de proveedor (AP) tiene asignada una forma de pago que determina cómo se financia: <b>Pago Standard</b> — se usa primero el confirming disponible; si no alcanza, el resto va a caja; si la caja tampoco alcanza, aportación de socios. <b>Pago SEPA</b> — se paga siempre con caja en la fecha de vencimiento. <b>Pago VISA</b> — se paga siempre con caja, pero el día 5 del mes siguiente al vencimiento de la factura. Los vencimientos del confirming (lo que se devuelve a Bankinter) van siempre a caja.'],
           ['Disponibilidad total','Suma de caja más confirming disponible. Es el indicador principal de liquidez y el que aparece en el KPI central del Dashboard.'],
           ['IVA devengado','Criterio contable por el que el IVA se registra en el momento de emisión o recepción de la factura, independientemente de cuándo se cobra o paga. La herramienta calcula la liquidación mensual de IVA y la fecha límite de pago a Hacienda.'],
           ['Escenario','Proyecto especial con flujos de caja propios (ingresos y gastos semana a semana) que se superpone al forecast base para ver su impacto en la disponibilidad total.']

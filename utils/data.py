@@ -392,6 +392,7 @@ def compute_forecast(weeks: int = 24) -> pd.DataFrame:
             "ingresos":   round(ing, 2),
             "pagos":      round(pag_caja, 2),
             "confirming": round(total_conf, 2),
+            "conf_venc":  round(conf_pend, 2),
             "neto":       round(neto, 2),
             "acumulado":  round(acum, 2),
         })

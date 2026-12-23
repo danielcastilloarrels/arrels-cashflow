@@ -219,6 +219,16 @@ async def dashboard():
     # Forecast
     fc_records = fc.to_dict(orient="records")
 
+    # Alerta caja insuficiente — proyección semanal de saldo de caja
+    caja_insuf = None
+    running_caja = bank_total
+    for _, row in fc.iterrows():
+        running_caja += row.get("ingresos", 0)
+        running_caja -= row.get("pagos", 0)      # caja directa (SEPA, VISA, Standard overflow)
+        running_caja -= row.get("conf_venc", 0)  # vencimientos confirming existentes → caja
+        if running_caja < 0 and caja_insuf is None:
+            caja_insuf = {"semana": row["label"], "deficit": round(-running_caja, 2)}
+
     return cached_json({
         "bank_total": round(bank_total, 2),
         "bank_by_cuenta": bank_by_cuenta,
@@ -229,6 +239,7 @@ async def dashboard():
             "cobros_vencidos": {"count": cobros_venc_count, "amount": round(cobros_venc_amount, 2)},
             "pagos_vencidos":  {"count": pagos_venc_count,  "amount": round(pagos_venc_amount,  2)},
             "confirming":      {"count": conf_count,         "amount": round(conf_amount,         2)},
+            "caja_insuficiente": caja_insuf,
         },
         "forecast": fc_records,
         "week": f"Semana {today.isocalendar()[1]}",
