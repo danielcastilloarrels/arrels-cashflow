@@ -37,7 +37,7 @@ def _valid_session(cookie: str | None) -> bool:
 
 from utils.data import (
     AR_CATEGORIAS, AR_DIAS_VTO, AR_IVA, AR_ESTADOS,
-    AP_CATEGORIAS, AP_DIAS_VTO, AP_IVA, AP_ESTADOS, AP_AUTORIZACION,
+    AP_CATEGORIAS, AP_DIAS_VTO, AP_IVA, AP_ESTADOS, AP_AUTORIZACION, AP_FORMA_PAGO,
     CONF_ESTADOS, BANK_CUENTAS, init_db,
     load_ar, load_ap, load_conf, load_bank, load_proj, load_flows, load_iva_ajustes,
     load_config, save_config,
@@ -314,6 +314,7 @@ async def get_ap():
         "meta": {
             "categorias": AP_CATEGORIAS, "dias_vto": AP_DIAS_VTO,
             "iva": AP_IVA, "estados": AP_ESTADOS, "autorizacion": AP_AUTORIZACION,
+            "forma_pago": AP_FORMA_PAGO,
         }
     })
 

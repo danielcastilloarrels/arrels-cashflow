@@ -29,6 +29,7 @@ AP_DIAS_VTO    = ["30", "60", "90", "120"]
 AP_IVA         = ["21%", "10%", "4%", "0%"]
 AP_ESTADOS     = ["Pendiente", "Pagado", "Cancelado"]
 AP_AUTORIZACION = ["Sí", "No"]
+AP_FORMA_PAGO  = ["Pago Standard", "Pago SEPA", "Pago VISA"]
 CONF_ESTADOS   = ["Pendiente", "Pagado"]
 BANK_CUENTAS   = ["Sabadell", "Bankinter 1", "Bankinter 2"]
 
@@ -97,7 +98,7 @@ AR_COLS = ["id","cliente","nro_factura","categoria","fecha_factura","dias_vto",
 AP_COLS = ["id","proveedor","nro_factura","categoria","fecha_factura","dias_vto",
            "fecha_vto","fecha_pago_real","base_imponible","pct_iva","iva","aranceles",
            "pct_irpf","importe_retencion",
-           "total","pagado","pendiente","autorizacion","estado","notas"]
+           "total","pagado","pendiente","autorizacion","estado","forma_pago","notas"]
 CONF_COLS  = ["id","proveedor","nro_factura","fecha_pago","plazo_dias","fecha_vto",
               "importe","estado","pendiente","notas"]
 BANK_COLS  = ["id","cuenta","fecha","concepto","categoria","entrada","salida","saldo"]
@@ -162,6 +163,7 @@ def init_db():
     migrations = """
     ALTER TABLE payables ADD COLUMN IF NOT EXISTS pct_irpf TEXT DEFAULT 'No aplica';
     ALTER TABLE payables ADD COLUMN IF NOT EXISTS importe_retencion REAL DEFAULT 0;
+    ALTER TABLE payables ADD COLUMN IF NOT EXISTS forma_pago TEXT DEFAULT 'Pago Standard';
     """
     with _db() as conn:
         with conn.cursor() as cur:
@@ -310,18 +312,45 @@ def _parse_date(val) -> date | None:
         return None
 
 # ── FORECAST ──────────────────────────────────────────────────────────────────
+def _visa_payment_date(d: date) -> date:
+    """Día 5 del mes siguiente a d (fecha efectiva de pago VISA en caja)."""
+    if d.month == 12:
+        return date(d.year + 1, 1, 5)
+    return date(d.year, d.month + 1, 5)
+
 def compute_forecast(weeks: int = 24) -> pd.DataFrame:
     today  = date.today()
     ws     = today - timedelta(days=today.weekday())
     ar_df, ap_df, conf_df = load_ar(), load_ap(), load_conf()
+
+    # Límite de confirming disponible (límite configurado − lo ya comprometido)
+    conf_limit = float(load_config("confirming_limit", "150000"))
+    conf_used  = float(conf_df[conf_df["estado"] == "Pendiente"]["pendiente"].sum()) \
+                 if not conf_df.empty else 0.0
+    conf_avail = max(0.0, conf_limit - conf_used)
+
+    # Pre-calcular fecha efectiva de cada AP pendiente según forma_pago
+    ap_pending: list[tuple[date, float, str]] = []  # (fecha_efectiva, importe, forma)
+    if not ap_df.empty:
+        sub = ap_df[ap_df["estado"] == "Pendiente"].copy()
+        for _, row in sub.iterrows():
+            d = _parse_date(row.get("fecha_vto", ""))
+            if d is None:
+                continue
+            forma   = str(row.get("forma_pago", "") or "Pago Standard")
+            importe = float(row.get("pendiente", 0) or 0)
+            if forma == "Pago VISA":
+                d = _visa_payment_date(d)
+            ap_pending.append((d, importe, forma))
+
     rows, acum = [], 0.0
 
     for i in range(weeks):
         w_start = ws + timedelta(weeks=i)
         w_end   = w_start + timedelta(days=6)
 
-        ing = pag = conf_pend = 0.0
-
+        # Ingresos (AR)
+        ing = 0.0
         if not ar_df.empty:
             mask = ar_df["estado"].isin(["Pendiente", "Parcialmente cobrado"])
             sub  = ar_df[mask].copy()
@@ -329,26 +358,42 @@ def compute_forecast(weeks: int = 24) -> pd.DataFrame:
             ing = float(sub[sub["_d"].apply(
                 lambda d: d is not None and w_start <= d <= w_end)]["pendiente"].sum())
 
-        if not ap_df.empty:
-            sub = ap_df[ap_df["estado"] == "Pendiente"].copy()
-            sub["_d"] = sub["fecha_vto"].apply(_parse_date)
-            pag = float(sub[sub["_d"].apply(
-                lambda d: d is not None and w_start <= d <= w_end)]["pendiente"].sum())
+        # Pagos AP — enrutados según forma_pago
+        pag_caja = pag_conf_ap = 0.0
+        for (d, importe, forma) in ap_pending:
+            if not (w_start <= d <= w_end):
+                continue
+            if forma == "Pago Standard":
+                # Primero confirming disponible; si insuficiente → caja
+                use_conf = min(importe, conf_avail)
+                conf_avail -= use_conf
+                pag_conf_ap += use_conf
+                pag_caja    += importe - use_conf
+            else:
+                # SEPA y VISA → siempre caja
+                pag_caja += importe
 
+        # Confirming lines existentes venciendo esta semana (pago a banco)
+        conf_pend = 0.0
         if not conf_df.empty:
             sub = conf_df[conf_df["estado"] == "Pendiente"].copy()
             sub["_d"] = sub["fecha_vto"].apply(_parse_date)
             conf_pend = float(sub[sub["_d"].apply(
                 lambda d: d is not None and w_start <= d <= w_end)]["pendiente"].sum())
 
-        neto  = ing - pag - conf_pend
+        # confirming = Standard cubierto por conf + vencimientos conf existentes
+        total_conf = pag_conf_ap + conf_pend
+        neto  = ing - pag_caja - total_conf
         acum += neto
         label = f"S{w_start.isocalendar()[1]} - {w_start.strftime('%d/%m')}"
         rows.append({
-            "semana": w_start.isoformat(), "label": label,
-            "ingresos": round(ing, 2), "pagos": round(pag, 2),
-            "confirming": round(conf_pend, 2), "neto": round(neto, 2),
-            "acumulado": round(acum, 2),
+            "semana":     w_start.isoformat(),
+            "label":      label,
+            "ingresos":   round(ing, 2),
+            "pagos":      round(pag_caja, 2),
+            "confirming": round(total_conf, 2),
+            "neto":       round(neto, 2),
+            "acumulado":  round(acum, 2),
         })
 
     return pd.DataFrame(rows)
