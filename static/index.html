@@ -1061,8 +1061,18 @@ async function importAPFromFile(input){
       return _dateToISO(String(val));
     };
 
+    // Normalizar claves: buscar columna Proveedor sin distinción de mayúsculas/espacios
+    const _col = (r, ...names) => {
+      for(const n of names){
+        if(r[n]!==undefined && r[n]!=='') return r[n];
+        const found = Object.keys(r).find(k=>k.trim().toLowerCase()===n.toLowerCase());
+        if(found && r[found]!=='') return r[found];
+      }
+      return '';
+    };
+
     const rows=rawRows.map(r=>{
-      const proveedor  = String(r['Proveedor']||'').trim();
+      const proveedor  = String(_col(r,'Proveedor','proveedor','PROVEEDOR')||'').trim();
       const nro        = String(r['Nº Factura']||'').trim();
       const cat        = String(r['Categoría']||'Otros').trim();
 
@@ -1119,7 +1129,11 @@ async function importAPFromFile(input){
       };
     }).filter(r=>r.proveedor);
 
-    if(!rows.length){ alert('No se encontraron filas con proveedor.'); return; }
+    if(!rows.length){
+      const cols=rawRows.length?Object.keys(rawRows[0]).join(', '):'(sin columnas)';
+      alert(`No se encontraron filas con proveedor.\n\nColumnas detectadas en el archivo:\n${cols}\n\nAsegúrate de que la primera columna se llame exactamente "Proveedor".`);
+      return;
+    }
     if(!confirm(`Se importarán ${rows.length} facturas. ¿Continuar?`)) return;
 
     const res=await api.post('/api/ap/import',{rows});
